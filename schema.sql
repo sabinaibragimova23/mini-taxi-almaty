@@ -54,6 +54,13 @@ CREATE TABLE IF NOT EXISTS payments (
     paid_at        TEXT    NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS ride_tips (
+    tip_id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    ride_id     INTEGER NOT NULL UNIQUE REFERENCES rides(ride_id),
+    amount      INTEGER NOT NULL CHECK (amount BETWEEN 1 AND 100000),
+    created_at  TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_rides_passenger ON rides(passenger_id);
 CREATE INDEX IF NOT EXISTS idx_rides_driver    ON rides(driver_id);
 CREATE INDEX IF NOT EXISTS idx_payments_ride   ON payments(ride_id);

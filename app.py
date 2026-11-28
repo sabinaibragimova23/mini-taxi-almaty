@@ -79,6 +79,8 @@ PLACE_BY_NAME = {p["name"]: p for p in PLACES}
 
 # Fare (KZT)
 ROAD_FACTOR = 1.35          # roads are longer than a straight line
+# Driver earnings: platform commission
+PLATFORM_COMMISSION_RATE = 0.10
 
 # Prices live in the FARE_RULES table, so the admin can change them.
 # These are the starting values for a new database (migration 005).
@@ -324,6 +326,7 @@ def init_db(force=False):
         insert_default_fares(con)   # migration 005: fills fare_rules once (and the new condition prices)
         insert_default_conditions(con)   # migration 007
     migrate_review_timestamp(con)   # migration 008: original review submission time
+    migrate_ride_tips(con)          # migration 009: optional passenger tips
     con.commit()
     con.close()
 
@@ -356,6 +359,19 @@ def migrate_review_timestamp(con):
     cols = [r[1] for r in con.execute("PRAGMA table_info(rides)")]
     if "rated_at" not in cols:
         con.execute("ALTER TABLE rides ADD COLUMN rated_at TEXT")
+
+
+
+def migrate_ride_tips(con):
+    """Migration 009: store optional tips separately from the ride fare."""
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS ride_tips (
+            tip_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ride_id INTEGER NOT NULL UNIQUE REFERENCES rides(ride_id),
+            amount INTEGER NOT NULL CHECK (amount BETWEEN 1 AND 100000),
+            created_at TEXT NOT NULL
+        )
+    """)
 
 
 def migrate_shifts(con):
@@ -883,9 +899,14 @@ def cancel_ride(ride_id):
 @require("passenger")
 def rate_ride(ride_id):
     """Create the initial review for a completed ride."""
-    payload, err = validate_review_payload(body())
+    request_body = body()
+    payload, err = validate_review_payload(request_body)
     if err:
         return err
+
+    raw_tip = request_body.get("tip_amount", 0)
+    if isinstance(raw_tip, bool) or not isinstance(raw_tip, int) or raw_tip < 0 or raw_tip > 100000:
+        return bad("Tip must be a whole amount from 0 to 100,000 KZT")
 
     ride, err = load_owned_ride(ride_id)
     if err:
@@ -912,14 +933,22 @@ def rate_ride(ride_id):
         if cur.rowcount != 1:
             db.rollback()
             return bad("This ride is already rated", 409)
+        if raw_tip > 0:
+            db.execute(
+                "INSERT INTO ride_tips(ride_id, amount, created_at) VALUES (?,?,?)",
+                (ride_id, raw_tip, rated_at)
+            )
         recalc_driver_rating(ride["driver_id"], commit=False)
         db.commit()
     except sqlite3.Error:
         db.rollback()
         return bad("Transaction error, changes rolled back", 500)
 
-    return review_response(ride_id, payload["rating"], payload["comment"],
-                           payload["tags"], ride["driver_id"])
+    response = review_response(ride_id, payload["rating"], payload["comment"],
+                               payload["tags"], ride["driver_id"])
+    response_json = response.get_json()
+    response_json["tip_amount"] = raw_tip
+    return jsonify(response_json)
 
 
 @app.put("/api/rides/<int:ride_id>/rate")
@@ -1025,22 +1054,182 @@ def driver_rides():
 
 @app.get("/api/driver/earnings")
 @require("driver")
+
 def driver_earnings():
     db, did = get_db(), g.user["id"]
+
+    today = now_local().date()
+    week_start = today - timedelta(days=today.weekday())
+    tomorrow = today + timedelta(days=1)
+    next_week = week_start + timedelta(days=7)
+    month_start = today.replace(day=1)
+
+    commission_rate = PLATFORM_COMMISSION_RATE
+
+    def earnings_summary(start_date, end_date):
+        row = db.execute("""
+            SELECT
+                COUNT(DISTINCT r.ride_id) AS rides,
+                COALESCE(SUM(
+                    p.amount - CAST(ROUND(p.amount * ?) AS INTEGER)
+                ), 0) AS net_earnings
+            FROM payments p
+            JOIN rides r ON r.ride_id = p.ride_id
+            WHERE p.payment_status = 'paid'
+              AND r.driver_id = ?
+              AND p.paid_at >= ?
+              AND p.paid_at < ?
+        """, (
+            commission_rate,
+            did,
+            start_date.strftime("%Y-%m-%d"),
+            end_date.strftime("%Y-%m-%d")
+        )).fetchone()
+
+        tip_row = db.execute("""
+            SELECT COALESCE(SUM(t.amount), 0) AS tips_kzt
+            FROM ride_tips t JOIN rides r ON r.ride_id = t.ride_id
+            WHERE r.driver_id = ? AND t.created_at >= ? AND t.created_at < ?
+        """, (did, start_date.strftime("%Y-%m-%d"), end_date.strftime("%Y-%m-%d"))).fetchone()
+        ride_earnings = int(row["net_earnings"] or 0)
+        tips = int(tip_row["tips_kzt"] or 0)
+        return {"rides": row["rides"], "ride_earnings_kzt": ride_earnings,
+                "tips_kzt": tips, "earnings_kzt": ride_earnings + tips}
+
+    # Earnings for today, this week and this month
+    today_stats = earnings_summary(today, tomorrow)
+    week_stats = earnings_summary(week_start, next_week)
+    previous_week_start = week_start - timedelta(days=7)
+    previous_week_stats = earnings_summary(previous_week_start, week_start)
+
+    month_end = (
+        month_start.replace(year=month_start.year + 1, month=1)
+        if month_start.month == 12
+        else month_start.replace(month=month_start.month + 1)
+    )
+    month_stats = earnings_summary(month_start, month_end)
+
+    # Monthly earnings history (net earnings after commission)
     monthly = rows(db.execute("""
-        SELECT strftime('%Y-%m', p.paid_at) AS month, COUNT(DISTINCT r.ride_id) AS rides, SUM(p.amount) AS earnings_kzt
-        FROM payments p JOIN rides r ON r.ride_id = p.ride_id
-        WHERE p.payment_status='paid' AND r.driver_id=?
-        GROUP BY month ORDER BY month DESC""", (did,)))
-    # place among all drivers this month (no other drivers' names or money shown)
+        SELECT
+            strftime('%Y-%m', p.paid_at) AS month,
+            COUNT(DISTINCT r.ride_id) AS rides,
+            SUM(
+                p.amount - CAST(ROUND(p.amount * ?) AS INTEGER)
+            ) AS earnings_kzt
+        FROM payments p
+        JOIN rides r ON r.ride_id = p.ride_id
+        WHERE p.payment_status = 'paid'
+          AND r.driver_id = ?
+        GROUP BY month
+        ORDER BY month DESC
+    """, (commission_rate, did)))
+
+    monthly_tips = rows(db.execute("""
+        SELECT strftime('%Y-%m', t.created_at) AS month, SUM(t.amount) AS tips_kzt
+        FROM ride_tips t JOIN rides r ON r.ride_id = t.ride_id
+        WHERE r.driver_id = ? GROUP BY month
+    """, (did,)))
+    monthly_tip_map = {r["month"]: int(r["tips_kzt"] or 0) for r in monthly_tips}
+    for item in monthly:
+        item["ride_earnings_kzt"] = int(item.get("earnings_kzt") or 0)
+        item["tips_kzt"] = monthly_tip_map.get(item["month"], 0)
+        item["earnings_kzt"] = item["ride_earnings_kzt"] + item["tips_kzt"]
+
+    # Daily earnings for the last 7 days
+    daily = rows(db.execute("""
+        SELECT
+            date(p.paid_at) AS day,
+            COUNT(DISTINCT r.ride_id) AS rides,
+            SUM(
+                p.amount - CAST(ROUND(p.amount * ?) AS INTEGER)
+            ) AS earnings_kzt
+        FROM payments p
+        JOIN rides r ON r.ride_id = p.ride_id
+        WHERE p.payment_status = 'paid'
+          AND r.driver_id = ?
+          AND p.paid_at >= ?
+          AND p.paid_at < ?
+        GROUP BY date(p.paid_at)
+        ORDER BY day
+    """, (
+        commission_rate,
+        did,
+        (today - timedelta(days=6)).strftime("%Y-%m-%d"),
+        tomorrow.strftime("%Y-%m-%d")
+    )))
+
+    daily_tips = rows(db.execute("""
+        SELECT date(t.created_at) AS day, SUM(t.amount) AS tips_kzt
+        FROM ride_tips t JOIN rides r ON r.ride_id = t.ride_id
+        WHERE r.driver_id = ? AND t.created_at >= ? AND t.created_at < ?
+        GROUP BY date(t.created_at)
+    """, (did, (today - timedelta(days=6)).strftime("%Y-%m-%d"), tomorrow.strftime("%Y-%m-%d"))))
+    daily_tip_map = {r["day"]: int(r["tips_kzt"] or 0) for r in daily_tips}
+    for item in daily:
+        item["ride_earnings_kzt"] = int(item.get("earnings_kzt") or 0)
+        item["tips_kzt"] = daily_tip_map.get(item["day"], 0)
+        item["earnings_kzt"] = item["ride_earnings_kzt"] + item["tips_kzt"]
+
+    # Recent paid transactions
+    transactions = rows(db.execute("""
+        SELECT
+            p.payment_id,
+            p.ride_id,
+            p.amount AS gross_amount,
+            CAST(ROUND(p.amount * ?) AS INTEGER) AS commission_kzt,
+            p.amount - CAST(ROUND(p.amount * ?) AS INTEGER) AS net_amount,
+            COALESCE(t.amount, 0) AS tip_amount,
+            p.amount - CAST(ROUND(p.amount * ?) AS INTEGER) + COALESCE(t.amount, 0) AS total_driver_earnings,
+            p.method,
+            p.paid_at,
+            r.pickup_address,
+            r.dropoff_address
+        FROM payments p
+        JOIN rides r ON r.ride_id = p.ride_id
+        LEFT JOIN ride_tips t ON t.ride_id = r.ride_id
+        WHERE p.payment_status = 'paid'
+          AND r.driver_id = ?
+        ORDER BY p.paid_at DESC, p.payment_id DESC
+        LIMIT 20
+    """, (commission_rate, commission_rate, commission_rate, did)))
+
+    # Driver's monthly ranking based on net earnings
     month = now_local().strftime("%Y-%m")
-    ranking = [r[0] for r in db.execute("""
-        SELECT r.driver_id FROM payments p JOIN rides r ON r.ride_id=p.ride_id
-        WHERE p.payment_status='paid' AND strftime('%Y-%m', p.paid_at)=?
-        GROUP BY r.driver_id ORDER BY SUM(p.amount) DESC""", (month,))]
+
+    ranking = [
+        r[0] for r in db.execute("""
+            SELECT r.driver_id
+            FROM payments p
+            JOIN rides r ON r.ride_id = p.ride_id
+            WHERE p.payment_status = 'paid'
+              AND strftime('%Y-%m', p.paid_at) = ?
+            GROUP BY r.driver_id
+            ORDER BY SUM(
+                p.amount - CAST(ROUND(p.amount * ?) AS INTEGER)
+            ) DESC
+        """, (month, commission_rate))
+    ]
+
     place = ranking.index(did) + 1 if did in ranking else None
-    total_drivers = db.execute("SELECT COUNT(*) FROM drivers").fetchone()[0]
-    return jsonify({"monthly": monthly, "month": month, "place": place, "total_drivers": total_drivers})
+    total_drivers = db.execute(
+        "SELECT COUNT(*) FROM drivers"
+    ).fetchone()[0]
+
+    return jsonify({
+        "commission_rate": commission_rate,
+        "today": today_stats,
+        "week": week_stats,
+        "previous_week": previous_week_stats,
+        "driver_id": did,
+        "month_stats": month_stats,
+        "daily": daily,
+        "monthly": monthly,
+        "transactions": transactions,
+        "month": month,
+        "place": place,
+        "total_drivers": total_drivers
+    })
 
 
 @app.post("/api/rides/<int:ride_id>/complete")

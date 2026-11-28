@@ -364,6 +364,17 @@ async function renderSavedPlaces() {
     </div>`;
 }
 
+document.addEventListener("input", e => {
+  if (!e.target.matches(".tip-amount")) return;
+  const form = e.target.closest(".rating-comment-form");
+  form.querySelectorAll(".tip-choice").forEach(choice => {
+    const selected = choice.dataset.tip === "0" && !e.target.value;
+    choice.classList.toggle("active", selected);
+    choice.setAttribute("aria-pressed", String(selected));
+  });
+  form.querySelector(".selected-tip").value = e.target.value ? "custom" : "0";
+});
+
 document.addEventListener("click", async e => {
   const to = e.target.closest("[data-saved-to]"), from = e.target.closest("[data-saved-from]"), del = e.target.closest("[data-saved-del]");
   const add = e.target.closest("[data-add-place]"), open = e.target.closest("[data-open-saved]");
@@ -830,23 +841,235 @@ async function loadOrders() {
     || '<tr><td colspan="9" class="muted">No rides yet</td></tr>'}</tbody>`;
 }
 
-/* =========================== DRIVER: EARNINGS =========================== */
+
 async function loadEarnings() {
   const e = await api("/api/driver/earnings");
-  const cur = e.monthly.find(m => m.month === e.month) || { rides: 0, earnings_kzt: 0 };
-  const max = Math.max(1, ...e.monthly.map(m => m.earnings_kzt));
+
+  const currentWeek = Number(e.week?.earnings_kzt || 0);
+  const previousWeek = Number(e.previous_week?.earnings_kzt || 0);
+  const weekDifference = currentWeek - previousWeek;
+  const weekChange = previousWeek > 0
+    ? Math.round((weekDifference / previousWeek) * 100)
+    : null;
+  const goalKey = `mt_income_goal_${e.driver_id}`;
+  const incomeGoal = Number(localStorage.getItem(goalKey)) || 300000;
+  const monthIncome = Number(e.month_stats?.earnings_kzt || 0);
+  const goalProgress = Math.min(100, Math.round((monthIncome / incomeGoal) * 100));
+
+  const monthly = e.monthly || [];
+  const dailyRows = e.daily || [];
+
+const daily = Array.from({ length: 7 }, (_, i) => {
+  const date = new Date();
+  date.setHours(0, 0, 0, 0);
+  date.setDate(date.getDate() - (6 - i));
+
+  const day = [
+    date.getFullYear(),
+    String(date.getMonth() + 1).padStart(2, "0"),
+    String(date.getDate()).padStart(2, "0")
+  ].join("-");
+
+  const existing = dailyRows.find(item => item.day === day);
+
+  return {
+    day,
+    earnings_kzt: Number(existing?.earnings_kzt || 0),
+    rides: Number(existing?.rides || 0)
+  };
+});
+  const transactions = e.transactions || [];
+
+  const cur = monthly.find(m => m.month === e.month) ||
+    { rides: 0, earnings_kzt: 0 };
+
+  const maxMonth = Math.max(1, ...monthly.map(m => m.earnings_kzt || 0));
+  const maxDay = Math.max(1, ...daily.map(d => d.earnings_kzt || 0));
+
+  const formatDay = value => {
+    const [year, month, day] = value.split("-");
+    return `${day}.${month}`;
+  };
+
+  const formatDateTime = value => {
+    if (!value) return "—";
+    return value.replace("T", " ").slice(0, 16);
+  };
+
+  const commissionPercent = Math.round((e.commission_rate || 0) * 100);
+
   $("#dEarn").innerHTML = `
-    <div class="stats three">
-      <div class="stat accent"><b>${money(cur.earnings_kzt)}</b><span>earned in ${fmtMonth(e.month)}</span></div>
-      <div class="stat"><b>${cur.rides}</b><span>paid rides this month</span></div>
-      <div class="stat"><b>${e.place ? `#${e.place} of ${e.total_drivers}` : "—"}</b><span>${e.place === 1 ? "first place, you get the bonus" : "your place this month (first place gets a bonus)"}</span></div>
+    <!-- Main statistics -->
+    <div class="stats earnings-stats">
+      <div class="stat accent">
+        <b>${money(e.today?.earnings_kzt || 0)}</b>
+        <span>earned today</span>
+        <small>${e.today?.rides || 0} paid rides</small>
+      </div>
+
+      <div class="stat">
+        <b>${money(e.week?.earnings_kzt || 0)}</b>
+        <span>earned this week</span>
+        <small>${e.week?.rides || 0} paid rides</small>
+      </div>
+
+      <div class="stat">
+        <b>${money(e.month_stats?.earnings_kzt || 0)}</b>
+        <span>earned this month</span>
+        <small>${e.month_stats?.rides || 0} paid rides</small>
+      </div>
+
+      <div class="stat">
+        <b>${e.place ? `#${e.place} of ${e.total_drivers}` : "—"}</b>
+        <span>monthly ranking</span>
+        <small>${e.place === 1 ? "First place!" : "Based on net earnings"}</small>
+      </div>
     </div>
-    <div class="card" style="padding:20px;margin-top:16px"><h3>By month</h3><div class="bars">${
-      e.monthly.map((m, i) => `<div class="bar-row ${i === 0 ? "top" : ""}"><div class="name">${fmtMonth(m.month)}<small>${m.rides} rides</small></div>
-        <div class="bar-track"><div class="bar-fill" style="width:0" data-w="${(m.earnings_kzt / max) * 100}%"></div></div><div class="val">${money(m.earnings_kzt)}</div></div>`).join("")
-      || '<p class="muted">No paid rides yet</p>'}</div></div>`;
-  requestAnimationFrame(() => $$("#dEarn .bar-fill").forEach(el => (el.style.width = el.dataset.w)));
+
+    <!-- Monthly goal and weekly income comparison -->
+    <div class="earnings-feature-grid">
+      <section class="card earnings-feature">
+        <div class="earnings-feature-heading">
+          <div><span class="earnings-eyebrow">MONTHLY TARGET</span><h3>Monthly income goal</h3></div>
+          <span class="earnings-feature-mark goal-mark" aria-hidden="true"><span></span></span>
+        </div>
+        <div class="goal-amount"><b>${money(monthIncome)}</b><span>of ${money(incomeGoal)}</span></div>
+        <div class="goal-track"><div class="goal-fill" style="width:${goalProgress}%"></div></div>
+        <div class="goal-footer"><b>${goalProgress}% completed</b><span>${money(Math.max(0, incomeGoal - monthIncome))} left</span></div>
+        <div class="goal-edit">
+          <input id="incomeGoalInput" type="number" min="1000" step="1000" value="${incomeGoal}" aria-label="Monthly income goal">
+          <button type="button" class="btn small" id="saveIncomeGoal">Save goal</button>
+        </div>
+      </section>
+      <section class="card earnings-feature">
+        <div class="earnings-feature-heading">
+          <div><span class="earnings-eyebrow">WEEKLY PERFORMANCE</span><h3>Income comparison</h3></div>
+          <span class="earnings-feature-mark compare-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        </div>
+        <div class="comparison-result">
+          <b class="${weekDifference >= 0 ? "positive-change" : "negative-change"}">${weekDifference >= 0 ? "+" : "−"}${money(Math.abs(weekDifference))}</b>
+          <span class="${weekDifference >= 0 ? "positive-change" : "negative-change"}">${weekChange === null ? (previousWeek === 0 && currentWeek > 0 ? "No earnings last week" : "No previous week data") : `${weekChange >= 0 ? "+" : ""}${weekChange}% vs last week`}</span>
+        </div>
+        <div class="comparison-bars">
+          <div class="comparison-row"><span>This week</span><div class="comparison-track"><div class="comparison-fill current" style="width:${currentWeek / Math.max(1, currentWeek, previousWeek) * 100}%"></div></div><b>${money(currentWeek)}</b></div>
+          <div class="comparison-row"><span>Last week</span><div class="comparison-track"><div class="comparison-fill previous" style="width:${previousWeek / Math.max(1, currentWeek, previousWeek) * 100}%"></div></div><b>${money(previousWeek)}</b></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Weekly chart -->
+    <div class="card earnings-card">
+      <h3>Daily earnings</h3>
+      <p class="muted">Your net earnings over the last 7 days</p>
+
+      <div class="earnings-daily-chart">
+        ${
+          daily.length
+            ? daily.map(d => `
+              <div class="earnings-day">
+                <div class="earnings-day-value">${money(d.earnings_kzt)}</div>
+                <div class="earnings-day-track">
+                  <div class="earnings-day-fill"
+                       style="height:${(d.earnings_kzt / maxDay) * 100}%">
+                  </div>
+                </div>
+                <span>${formatDay(d.day)}</span>
+              </div>
+            `).join("")
+            : '<p class="muted">No paid rides during the last 7 days</p>'
+        }
+      </div>
+    </div>
+
+    <!-- Monthly history -->
+    <div class="card earnings-card">
+      <h3>Monthly earnings</h3>
+
+      <div class="bars">
+        ${
+          monthly.length
+            ? monthly.map((m, i) => `
+              <div class="bar-row ${i === 0 ? "top" : ""}">
+                <div class="name">
+                  ${fmtMonth(m.month)}
+                  <small>${m.rides} rides</small>
+                </div>
+
+                <div class="bar-track">
+                  <div class="bar-fill"
+                       style="width:${(m.earnings_kzt / maxMonth) * 100}%">
+                  </div>
+                </div>
+
+                <div class="val">${money(m.earnings_kzt)}</div>
+              </div>
+            `).join("")
+            : '<p class="muted">No paid rides yet</p>'
+        }
+      </div>
+    </div>
+
+    <!-- Recent transactions -->
+    <div class="card earnings-card">
+      <div class="earnings-transactions-heading">
+        <h3>Recent transactions</h3>
+        <span class="muted">Platform commission: ${commissionPercent}%</span>
+      </div>
+
+      ${
+        transactions.length
+          ? `
+            <div class="earnings-table-wrap">
+              <table class="earnings-table">
+                <thead>
+                  <tr>
+                    <th>Ride</th>
+                    <th>Date</th>
+                    <th>Payment</th>
+                    <th>Gross fare</th>
+                    <th>Commission</th>
+                    <th>Tips</th>
+                    <th>Total to driver</th>
+                  </tr>
+                </thead>
+
+                <tbody>
+                  ${transactions.map(t => `
+                    <tr>
+                      <td>#${t.ride_id}</td>
+                      <td>${formatDateTime(t.paid_at)}</td>
+                      <td>${esc(t.method || "—")}</td>
+                      <td>${money(t.gross_amount)}</td>
+                      <td>${money(t.commission_kzt)}</td>
+                      <td class="earnings-tip">${Number(t.tip_amount || 0) ? `+${money(t.tip_amount)}` : "—"}</td>
+                      <td class="earnings-net">${money(t.total_driver_earnings ?? t.net_amount)}</td>
+                    </tr>
+                  `).join("")}
+                </tbody>
+              </table>
+            </div>
+          `
+          : '<p class="muted">No paid transactions yet</p>'
+      }
+    </div>
+  `;
+
+  const saveGoalButton = document.querySelector("#saveIncomeGoal");
+  if (saveGoalButton) {
+    saveGoalButton.addEventListener("click", () => {
+      const input = document.querySelector("#incomeGoalInput");
+      const value = Number(input?.value);
+      if (!Number.isSafeInteger(value) || value < 1000 || value > 100000000) {
+        toast("Enter a monthly goal between 1,000 and 100,000,000 ₸", true);
+        return;
+      }
+      localStorage.setItem(goalKey, String(value));
+      toast("Monthly income goal saved");
+      loadEarnings();
+    });
+  }
 }
+
 
 /* =========================== ADMIN: DISPATCH =========================== */
 /* =========================== PRICES =========================== */
@@ -1020,6 +1243,18 @@ document.addEventListener("click", async e => {
   const id = b.dataset.id;
   const action = b.dataset.act;
 
+  if (b.classList.contains("tip-choice")) {
+    const form = b.closest(".rating-comment-form");
+    form.querySelectorAll(".tip-choice").forEach(choice => {
+      const selected = choice === b;
+      choice.classList.toggle("active", selected);
+      choice.setAttribute("aria-pressed", String(selected));
+    });
+    form.querySelector(".selected-tip").value = b.dataset.tip;
+    form.querySelector(".tip-amount").value = "";
+    return;
+  }
+
   // Open feedback modal for a new review or an edit.
 if (action === "rate" || action === "edit-review") {
   const isEdit = action === "edit-review";
@@ -1070,6 +1305,23 @@ if (action === "rate" || action === "edit-review") {
           <label class="rating-comment-label">Additional comment <span class="optional-label">(optional)</span></label>
           <textarea class="rating-comment-input" maxlength="1000" rows="3"
             placeholder="${required ? "Select an option or explain your experience..." : "Share your experience..."}">${esc(comment)}</textarea>
+          ${!isEdit ? `
+            <div class="tip-section">
+              <div class="tip-copy">
+                <strong>Leave a tip?</strong>
+                <span>Optional · 100% goes to your driver</span>
+              </div>
+              <div class="tip-options">
+                <button type="button" class="tip-choice" data-act="tip-choice" data-tip="0" aria-pressed="true">No tip</button>
+                <button type="button" class="tip-choice" data-act="tip-choice" data-tip="100" aria-pressed="false">100 ₸</button>
+                <button type="button" class="tip-choice" data-act="tip-choice" data-tip="200" aria-pressed="false">200 ₸</button>
+                <button type="button" class="tip-choice" data-act="tip-choice" data-tip="500" aria-pressed="false">500 ₸</button>
+              </div>
+              <input class="tip-amount" type="number" min="0" max="100000" step="50"
+                placeholder="Custom amount (₸)" aria-label="Custom tip amount">
+              <input type="hidden" class="selected-tip" value="0">
+            </div>
+          ` : ""}
           <div class="rating-comment-actions">
             <button type="button" class="btn primary" data-act="submit-rating" data-id="${id}" data-v="${rating}" data-mode="${isEdit ? "edit" : "new"}">${isEdit ? "Save changes" : "Submit feedback"}</button>
             <button type="button" class="btn ghost" data-act="cancel-rating">Cancel</button>
@@ -1148,13 +1400,21 @@ if (action === "rate" || action === "edit-review") {
         return;
       }
       const isEdit = b.dataset.mode === "edit";
+      const customTip = form.querySelector(".tip-amount")?.value.trim() || "";
+      const selectedTip = form.querySelector(".selected-tip")?.value || "0";
+      const tipAmount = isEdit ? 0 : (customTip ? Number(customTip) : Number(selectedTip));
+      if (!Number.isSafeInteger(tipAmount) || tipAmount < 0 || tipAmount > 100000) {
+        toast("Enter a whole tip amount from 0 to 100,000 ₸", true);
+        b.disabled = false;
+        return;
+      }
       const r = await api(`/api/rides/${id}/rate`, {
         method: isEdit ? "PUT" : "POST",
-        body: { rating: Number(b.dataset.v), comment, feedback_tags }
+        body: { rating: Number(b.dataset.v), comment, feedback_tags, tip_amount: tipAmount }
       });
       toast(isEdit
         ? `Review updated. Driver rating now ${Number(r.driver_rating).toFixed(1)}`
-        : `Thanks! Rated ${r.ride_rating}/5 · driver rating now ${Number(r.driver_rating).toFixed(1)}`);
+        : `Thanks! Rated ${r.ride_rating}/5${r.tip_amount ? ` · ${money(r.tip_amount)} tip added` : ""}`);
 
     } else if (action === "pay") {
       const r = await api(`/api/rides/${id}/pay`, {
