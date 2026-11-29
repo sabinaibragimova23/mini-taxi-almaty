@@ -1339,7 +1339,20 @@ if (action === "rate" || action === "edit-review") {
         <button type="button" class="rating-feedback-close" data-act="cancel-rating" aria-label="Close">×</button>
         <h3>${title}</h3>
         <p class="rating-feedback-subtitle">${subtitle}</p>
-        <div class="rating-feedback-stars">${"★".repeat(rating)}<span>${"★".repeat(5-rating)}</span></div>
+        <div class="rating-feedback-stars">
+  ${[1, 2, 3, 4, 5].map(v => `
+    <button
+      type="button"
+      class="review-star"
+      data-act="select-review-rating"
+      data-v="${v}"
+      aria-label="${v} stars"
+      aria-pressed="${v === rating}"
+      style="color:${v <= rating ? 'var(--orange-2)' : 'var(--line)'}">
+      &#9733;
+    </button>
+  `).join("")}
+</div>
         <div class="rating-comment-form">
           <strong>${required ? "What could be improved?" : "What did you like?"}</strong>
           <div class="feedback-options">
@@ -1378,6 +1391,57 @@ if (action === "rate" || action === "edit-review") {
   return;
 }
 
+// Select a new review rating
+if (action === "select-review-rating") {
+  
+if (action === "select-review-rating") {
+  const modal = document.querySelector(".rating-feedback-modal");
+  const selectedRating = Number(b.dataset.v);
+
+  // Update stars
+  modal.querySelectorAll(".review-star").forEach(star => {
+    const value = Number(star.dataset.v);
+
+    star.style.color = value <= selectedRating
+      ? "var(--orange-2)"
+      : "var(--line)";
+
+    star.setAttribute("aria-pressed", String(value === selectedRating));
+  });
+
+  // Update submit button rating
+  const saveButton = modal.querySelector('[data-act="submit-rating"]');
+  saveButton.dataset.v = selectedRating;
+
+  // Switch feedback options
+  const required = selectedRating <= 3;
+  const options = required
+    ? IMPROVEMENT_FEEDBACK_OPTIONS
+    : POSITIVE_FEEDBACK_OPTIONS;
+
+  modal.querySelector(".rating-feedback-modal h3").textContent =
+    "Edit your review";
+
+  modal.querySelector(".rating-feedback-subtitle").textContent = required
+    ? "Choose what went wrong, or tell us more below."
+    : "Select what you enjoyed. You can also leave a comment.";
+
+  modal.querySelector(".rating-comment-form > strong").textContent =
+    required ? "What could be improved?" : "What did you like?";
+
+  // Clear old tags and display options for the new rating
+  modal.querySelector(".feedback-options").innerHTML = options
+    .map(option => `
+      <label class="feedback-option">
+        <input type="checkbox" value="${esc(option)}">
+        <span>${esc(option)}</span>
+      </label>
+    `).join("");
+
+  return;
+}
+
+}
   // Close feedback modal
   if (action === "cancel-rating") {
     document.querySelector(".rating-feedback-backdrop")?.remove();

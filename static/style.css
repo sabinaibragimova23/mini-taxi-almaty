@@ -900,3 +900,16 @@ table.matrix code { font-family: var(--mono); color: var(--navy); font-weight: 6
 .compare-mark i { display:block; width:5px; border-radius:4px 4px 2px 2px; background:linear-gradient(180deg,#6d9cdb,#376bb9); }
 .compare-mark i:nth-child(1) { height:10px; } .compare-mark i:nth-child(2) { height:17px; } .compare-mark i:nth-child(3) { height:23px; }
 .earnings-tip { color:#23966b; font-weight:700; }
+
+.rating-feedback-stars .review-star {
+  border: 0;
+  background: none;
+  font-size: 30px;
+  cursor: pointer;
+  padding: 2px;
+  transition: transform 0.15s ease, color 0.15s ease;
+}
+
+.rating-feedback-stars .review-star:hover {
+  transform: scale(1.2);
+}
