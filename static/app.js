@@ -617,6 +617,12 @@ async function syncRoute() {
       : "";
 
     // Блок трекера или желтого флажка скидки
+    console.log("DEBUG LOYALTY:", {
+        completedRides,
+        hasDiscount,
+        ridesLeft,
+        q
+    });
     const loyaltyBanner = hasDiscount
       ? `<div style="margin-top: 8px;">
            <span style="display: inline-block; background: #fef08a; color: #854d0e; border: 1px solid #facc15; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 700;">
