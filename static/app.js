@@ -569,7 +569,7 @@ async function syncRoute() {
   const hasUnpaidPenalty = Boolean(window.hasUnpaidPenalty);
   if (hasUnpaidPenalty) {
     orderBtn.dataset.blocked = "1";
-    orderBtn.disabled = false; // Обязательно false, чтобы клик доходил до формы
+    orderBtn.disabled = false;
     orderBtn.textContent = "Pay penalty to order";
   } else {
     orderBtn.dataset.blocked = "";
@@ -588,27 +588,64 @@ async function syncRoute() {
       body: { pickup: state.pickup, dropoff: state.dropoff },
     });
 
-    const basePrice = Number(q.price) || 0;
+    const completedRides = Number(q.completed_rides) || 0;
+    const hasDiscount = Boolean(q.has_discount);
+    const ridesLeft = 10 - (completedRides % 10);
+
+    let basePrice = Number(q.price) || 0;
+    let discountAmount = 0;
+
+    if (hasDiscount) {
+      discountAmount = Math.round(basePrice * 0.05);
+      basePrice -= discountAmount;
+    }
+
     const unpaidPenalty = hasUnpaidPenalty ? calcLateCancelFee(basePrice) : 0;
     const driverComp = Math.round(unpaidPenalty * 0.75);
     const companyRisk = Math.max(0, unpaidPenalty - driverComp);
     const finalPrice = basePrice + unpaidPenalty;
 
+    let linesHtml = q.lines.map(l => `<li class="${l.rule && !["base", "per_km"].includes(l.rule) ? "extra" : ""}">
+      <span>${esc(l.label)}</span><b>${l.kzt >= 0 && l.rule && !["base", "per_km"].includes(l.rule) ? "+" : ""}${money(l.kzt)}</b></li>`).join("");
+
+    if (hasDiscount) {
+      linesHtml += `<li class="extra" style="color: #b45309;"><span>🎉 10th Ride Loyalty Discount (5%)</span><b>-${money(discountAmount)}</b></li>`;
+    }
+
     const penaltyLine = unpaidPenalty > 0
       ? `<li class="extra"><span>Late cancel penalty (driver ${driverComp} ₸ / company risk ${companyRisk} ₸)</span><b>+${money(unpaidPenalty)}</b></li>`
       : "";
+
+    // Блок трекера или желтого флажка скидки
+    const loyaltyBanner = hasDiscount
+      ? `<div style="margin-top: 8px;">
+           <span style="display: inline-block; background: #fef08a; color: #854d0e; border: 1px solid #facc15; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 700;">
+             🏷️ 5% Loyalty Discount Applied!
+           </span>
+         </div>`
+      : `<div style="margin-top: 8px; font-size: 12px; color: #64748b; background: #f1f5f9; padding: 4px 10px; border-radius: 6px; display: inline-block;">
+           🚕 <b>${ridesLeft}</b> ${ridesLeft === 1 ? "ride" : "rides"} left until your 5% discount
+         </div>`;
 
     box.innerHTML = `<div class="quote-wrap">
       <div class="quote-body">
         <div class="quote-meta">${q.distance_km} km · ~${q.minutes} min ride${q.traffic_delay_min > 0 ? ` <span class="delay">+${q.traffic_delay_min} min traffic</span>` : ""}</div>
         <div class="quote-price">${money(finalPrice)}</div>
+        ${loyaltyBanner}
       </div>
-      <ul class="price-lines">${q.lines.map(l => `<li class="${l.rule && !["base", "per_km"].includes(l.rule) ? "extra" : ""}">
-        <span>${esc(l.label)}</span><b>${l.kzt >= 0 && l.rule && !["base", "per_km"].includes(l.rule) ? "+" : ""}${money(l.kzt)}</b></li>`).join("")}
+      <ul class="price-lines">
+        ${linesHtml}
         ${penaltyLine}
-        <li class="total"><span>Total</span><b>${money(finalPrice)}</b></li></ul>
+        <li class="total"><span>Total</span><b>${money(finalPrice)}</b></li>
+      </ul>
     </div>`;
+
     state.quoteOk = true;
+    
+    if (!window.hasUnpaidPenalty) {
+      orderBtn.textContent = hasDiscount ? "Book with 5% Discount" : "Book a taxi";
+    }
+
   } catch (err) {
     box.innerHTML = `<div class="quote-empty">${esc(err.message)}</div>`;
   }
