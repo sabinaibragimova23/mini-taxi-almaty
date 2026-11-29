@@ -630,7 +630,40 @@ def api_places():
 def api_quote():
     b = body()
     try:
-        return jsonify(quote(b.get("pickup"), b.get("dropoff"), conditions=current_conditions(get_db())))
+        # 1. Считаем завершенные поездки текущего пассажира
+        passenger_id = None
+        if g.user:
+            passenger_id = g.user.get("passenger_id") or g.user.get("user_id")
+            
+        completed_rides = 0
+        if passenger_id:
+            db_conn = get_db() if 'get_db' in globals() else db.get_db()
+            res = db_conn.execute(
+                "SELECT COUNT(*) FROM rides WHERE passenger_id = ? AND status = 'completed'", 
+                (passenger_id,)
+            ).fetchone()
+            if res:
+                completed_rides = res[0]
+
+        # 2. Скидка доступна, если поездок ровно 10, 20, 30 и т.д.
+        has_discount = completed_rides > 0 and completed_rides % 10 == 0
+
+        # Получаем стандартный расчет цены
+        db_conn = get_db() if 'get_db' in globals() else db.get_db()
+        q = quote(b.get("pickup"), b.get("dropoff"), conditions=current_conditions(db_conn))
+        
+        # Передаем счетчик и флаг скидки на фронтенд
+        q["completed_rides"] = completed_rides
+        q["has_discount"] = has_discount
+
+        # Если есть скидка — уменьшаем итоговую цену на 5% прямо на бэкенде
+        if has_discount:
+            original_price = q.get("price", 0)
+            discount_amount = round(original_price * 0.05)
+            q["price"] = original_price - discount_amount
+            q["discount_amount"] = discount_amount
+
+        return jsonify(q)
     except ValueError as e:
         return bad(str(e))
 
