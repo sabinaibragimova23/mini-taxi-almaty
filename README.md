@@ -1,4 +1,11 @@
-# MiniTaxi · Almaty
+# MiniTaxi Almaty
+
+| | |
+|---|---|
+| Lecture | Monday, 16:00–19:00 |
+| Group | 2 — Mini Taxi Service |
+| Team number | 5 |
+| Project name | MiniTaxi Almaty (taxi booking web application) |
 
 A taxi booking website for Almaty with fair, fixed prices that the passenger sees before booking.
 Three roles: passenger, driver and admin. Backend on Flask + SQLite, frontend on HTML/CSS/JavaScript.
@@ -17,13 +24,13 @@ Live site: https://mini-taxi-almaty.onrender.com
 
 ## Team
 
-| # | Name | Part of the project |
-|---|---|---|
-| 1 | Kelgenbayeva Sandugash | ride cancellation and penalty, ride tips |
-| 2 | Sabina Ibragimova | project base and 5 main tables, password and rating columns, ERD, driver shifts, fare rules and price popup, saved places, footer |
-| 3 | Nazerke Abdykhalyk | ride rating, comments, feedback options, tips and driver earnings |
-| 4 | Alinur Sagynbek | login with password and hashing, deploy, map home page, traffic and weather in prices, road routes, dark theme |
-| 5 | Alina Abibova | booking, QA, ride history and security tests, review editing |
+| # | Student ID | Full name | GitHub username | Contribution |
+|---|---|---|---|---|
+| 1 | 24B031835 | Kelgenbayeva Sandugash | sleepiingatlast | ride cancellation and cancellation penalty, ride tips |
+| 2 | 24B031809 | Sabina Ibragimova | sabinaibragimova23 | project base and 5 main tables, password and rating columns, ERD, driver shifts, fare rules and price popup, saved places, footer |
+| 3 | 24B031589 | Nazerke Abdykhalyk | errkoon | ride rating with stars, comments, ready feedback options, tips and driver earnings dashboard |
+| 4 | 24B031984 | Alinur Sagynbek | Asagynbek0 | login with password and hashing, deploy on Render, map home page, traffic and weather in prices, road routes, dark theme, Almaty time |
+| 5 | 24B031592 | Alina Ten | linnnn21 | booking tests, QA tests, ride history and security tests, review editing within one hour |
 
 ## Database
 
@@ -50,7 +57,9 @@ are ours. Details: [AI_USAGE.md](AI_USAGE.md).
 ## Run
 
 ```bash
-pip install flask
+git clone https://github.com/sabinaibragimova23/mini-taxi-almaty.git
+cd mini-taxi-almaty
+pip install -r requirements.txt
 python app.py
 ```
 
@@ -70,18 +79,18 @@ role or someone else's ride gets a 403.
 
 | Role | Login | Screens |
 |---|---|---|
-| Passenger | email or phone + password (demo: `demo123`), or "Create an account" | book a taxi on the map, current ride (driver, car, plate), cancel, trip history, pay again if the card failed |
-| Driver | email or phone + password (demo: `demo123`) | own profile and cars, the assigned ride with the passenger's phone, complete with cash or card, own earnings by month |
-| Admin | password `admin123` (set `ADMIN_PASSWORD` to change it) | all rides, the 5 tables, reports, access table for Section 9 |
+| Passenger | email or phone + password, or "Create an account" | book a taxi on the map, current ride (driver, car, plate), cancel, trip history, pay again if the card failed |
+| Driver | email or phone + password | own profile and cars, the assigned ride with the passenger's phone, complete with cash or card, own earnings by month |
+| Admin | admin password (set it with the `ADMIN_PASSWORD` environment variable) | all rides, the 5 tables, reports, access table for Section 9 |
 
-The login screen has buttons for a few demo accounts.
+To try the demo, click one of the demo account buttons on the login screen: it logs in without typing anything.
 
 To show it in the presentation, log in as a passenger in one tab and book a ride. Then log in as
 the assigned driver in another tab and complete it. Each tab keeps its own login, and the
 passenger's tab picks up the change within about 5 seconds.
 
 Passengers and drivers log in with email (or phone) + password. Passwords are stored only as hashes
-(`password_hash`, werkzeug `generate_password_hash`), minimum 6 characters. All demo accounts use `demo123`.
+(`password_hash`, werkzeug `generate_password_hash`), minimum 6 characters.
 An existing `taxi.db` is upgraded automatically on start (see `migrations/`).
 
 ## Files
