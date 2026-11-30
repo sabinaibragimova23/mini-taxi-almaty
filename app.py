@@ -1638,6 +1638,20 @@ def set_conditions():
     return get_conditions()
 
 
+@app.get("/api/conditions/rows")
+@require("admin")
+def list_condition_rows():
+    """The CONDITIONS table as it is stored, for the admin Database tab."""
+    return jsonify(rows(get_db().execute("SELECT key, value, updated_at FROM conditions ORDER BY key")))
+
+
+@app.get("/api/ride_tips")
+@require("admin")
+def list_ride_tips():
+    """The RIDE_TIPS table, for the admin Database tab."""
+    return jsonify(rows(get_db().execute("SELECT tip_id, ride_id, amount, created_at FROM ride_tips ORDER BY tip_id DESC")))
+
+
 @app.get("/api/saved_places")
 @require("admin")
 def list_saved_places():

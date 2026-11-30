@@ -1617,6 +1617,8 @@ const TABLES = {
   fare_rules: { desc: "All prices and extra charges", cols: ["rule_key", "name", "kind", "amount", "applies_to", "active", "updated_at"], pk: "rule_key", fk: {}, why: "Prices are data, not code: the admin changes them in the Prices panel. A ride keeps the price saved at booking." },
   saved_places: { desc: "Passengers' favourite addresses", cols: ["place_id", "passenger_id", "label", "address", "icon", "created_at"], pk: "place_id", fk: { passenger_id: "PASSENGERS" }, why: "One passenger has many saved places (1:M). The same name twice for one passenger is refused by a UNIQUE rule." },
   driver_shifts: { desc: "When each driver was online", cols: ["shift_id", "driver_id", "started_at", "ended_at"], pk: "shift_id", fk: { driver_id: "DRIVERS" }, why: "A driver is online while their shift has no ended_at. Only online drivers get orders." },
+  ride_tips: { desc: "Tips from passengers", cols: ["tip_id", "ride_id", "amount", "created_at"], pk: "tip_id", fk: { ride_id: "RIDES" }, why: "A tip is optional and is kept apart from the ride price. One ride can have at most one tip (UNIQUE ride_id)." },
+  conditions: { desc: "Traffic, accident and weather right now", cols: ["key", "value", "updated_at"], pk: "key", fk: {}, why: "Live city conditions that change the price and the trip time. Not linked to rides: a ride keeps the price saved at booking." },
   payments: { desc: "Payment for each ride", cols: ["payment_id", "ride_id", "amount", "method", "payment_status", "paid_at"], pk: "payment_id", fk: { ride_id: "RIDES" }, why: "Payment can fail or happen later, so it has its own record." },
 };
 
@@ -1633,7 +1635,7 @@ async function loadTable(flashId) {
   const t = state.table, m = TABLES[t];
   $$("#tableTabs button").forEach(b => b.classList.toggle("active", b.dataset.t === t));
   renderErd();
-  const data = await api("/api/" + t + (t === "rides" ? "?limit=300" : ""));
+  const data = await api("/api/" + (t === "conditions" ? "conditions/rows" : t) + (t === "rides" ? "?limit=300" : ""));
   const head = m.cols.map(c => `<th>${c}${c === m.pk ? '<span class="k pk">PK</span>' : ""}${m.fk[c] ? '<span class="k fk">FK</span>' : ""}</th>`).join("");
   const body = data.map(r => `<tr${String(r[m.pk]) === String(flashId) ? ' class="flash"' : ""}>${m.cols.map(c => {
     const v = r[c];
@@ -1672,7 +1674,7 @@ async function renderSide(t, count) {
     <div class="why">${m.why}</div>
     ${fks.length ? `<strong style="font-size:13px">Foreign keys</strong><ul class="fk-list">${fks.map(([c, to]) => `<li>${c} → ${to}</li>`).join("")}</ul>` : ""}
     ${form ? `<form id="addForm"><strong style="display:block;margin-top:14px;font-size:13px">Add a record</strong>${form}<button class="btn primary">Add to ${t.toUpperCase()}</button></form>`
-      : `<p class="muted" style="font-size:13px">${t === "rides" ? "Records are created when a passenger books a ride." : "Records are created when a driver completes a ride."}</p>`}`;
+      : `<p class="muted" style="font-size:13px">${{rides: "Records are created when a passenger books a ride.", conditions: "The admin changes these in the Prices tab. Weather can also come from the internet.", fare_rules: "The admin changes prices in the Prices tab.", driver_shifts: "A shift starts when a driver presses Go online.", saved_places: "Passengers add these on the Book page.", ride_tips: "A passenger adds a tip after a completed ride."}[t] || "Records are created when a driver completes a ride."}</p>`}`;
   $("#addForm")?.addEventListener("submit", async e => {
     e.preventDefault();
     try {

@@ -17,7 +17,7 @@ Live site: https://mini-taxi-almaty.onrender.com
 | Diagram | File |
 |---|---|
 | Use-case diagram (3 actors, 12 use cases) | [docs/use_case_diagram.png](docs/use_case_diagram.png) · source [docs/use_case.puml](docs/use_case.puml) |
-| ER diagram (9 tables with PK and FK) | [docs/erd.png](docs/erd.png) · source [docs/erd.dbml](docs/erd.dbml) |
+| ER diagram (10 tables with PK and FK) | [docs/erd.png](docs/erd.png) · source [docs/erd.dbml](docs/erd.dbml) |
 | Architecture (frontend, backend, database) | [docs/architecture.png](docs/architecture.png) · source [docs/architecture.mmd](docs/architecture.mmd) |
 
 ![Architecture](docs/architecture.png)
@@ -34,8 +34,8 @@ Live site: https://mini-taxi-almaty.onrender.com
 
 ## Database
 
-9 tables: PASSENGERS, DRIVERS, CARS, RIDES, PAYMENTS (the 5 main ones), DRIVER_SHIFTS, FARE_RULES,
-CONDITIONS, SAVED_PLACES. All tables are in `schema.sql`. Changes to an existing `taxi.db` are in `migrations/`
+10 tables: PASSENGERS, DRIVERS, CARS, RIDES, PAYMENTS (the 5 main ones), RIDE_TIPS, DRIVER_SHIFTS,
+FARE_RULES, CONDITIONS, SAVED_PLACES. All tables are in `schema.sql`. Changes to an existing `taxi.db` are in `migrations/`
 (001 to 009) and are applied automatically when the app starts. `docs/constraints_demo.sql` has 17 checks
 that show the constraints working (run them in DB Browser for SQLite).
 
@@ -46,7 +46,7 @@ pip install pytest
 python -m pytest
 ```
 
-109 tests in `test_*.py` (booking, login and roles, ratings, cancellation, shifts, prices, saved places,
+112 tests in `test_*.py` (booking, login and roles, ratings, cancellation, shifts, prices, saved places,
 traffic and weather, routes, security). All of them pass.
 
 ## AI usage

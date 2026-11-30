@@ -52,6 +52,14 @@ Table payments {
   paid_at text [not null]
 }
 
+Table ride_tips {
+  tip_id integer [pk, increment]
+  ride_id integer [not null, unique, ref: - rides.ride_id, note: 'one tip per ride']
+  amount integer [not null, note: 'KZT, CHECK 1 to 100000']
+  created_at text [not null]
+  Note: 'Optional tip from the passenger, kept separate from the ride price.'
+}
+
 Table driver_shifts {
   shift_id integer [pk, increment]
   driver_id integer [not null, ref: > drivers.driver_id]

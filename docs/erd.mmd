@@ -5,6 +5,7 @@ erDiagram
     DRIVERS ||--o{ DRIVER_SHIFTS : "works"
     CARS ||--o{ RIDES : "is used in"
     RIDES ||--o{ PAYMENTS : "is paid by"
+    RIDES ||--o| RIDE_TIPS : "gets a tip"
     PASSENGERS ||--o{ SAVED_PLACES : "saves"
 
     PASSENGERS {
@@ -53,6 +54,12 @@ erDiagram
         TEXT method "cash, card"
         TEXT payment_status "paid, failed"
         TEXT paid_at "NOT NULL"
+    }
+    RIDE_TIPS {
+        INTEGER tip_id PK
+        INTEGER ride_id FK "to RIDES, UNIQUE"
+        INTEGER amount "KZT, CHECK 1 to 100000"
+        TEXT created_at "NOT NULL"
     }
     DRIVER_SHIFTS {
         INTEGER shift_id PK

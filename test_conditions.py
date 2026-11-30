@@ -163,3 +163,20 @@ def test_now_local_is_almaty_time():
     utc = datetime.now(timezone.utc).replace(tzinfo=None)
     diff = taxi_app.now_local() - utc
     assert timedelta(hours=4, minutes=59) <= diff <= timedelta(hours=5, minutes=1)
+
+
+def test_admin_sees_conditions_table(client):
+    r = client.get("/api/conditions/rows", headers=login(client, role="admin", password="admin123"))
+    assert r.status_code == 200
+    keys = {row["key"] for row in r.get_json()}
+    assert {"traffic", "accident_district", "weather_mode"} <= keys
+
+
+def test_conditions_table_is_admin_only(client):
+    assert client.get("/api/conditions/rows").status_code in (401, 403)
+
+
+def test_admin_sees_ride_tips_table(client):
+    r = client.get("/api/ride_tips", headers=login(client, role="admin", password="admin123"))
+    assert r.status_code == 200
+    assert isinstance(r.get_json(), list)
