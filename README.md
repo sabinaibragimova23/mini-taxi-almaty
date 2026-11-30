@@ -56,6 +56,7 @@ An existing `taxi.db` is upgraded automatically on start (see `migrations/`).
 | GET | /api/me | any role | current user |
 | GET | /api/my/rides | passenger | own rides |
 | POST | /api/rides | passenger | book `{pickup, dropoff}` |
+| GET | /api/rides/:id/route | passenger / driver (own), admin | road route: driver → pickup and pickup → drop-off (points, km, minutes) |
 | POST | /api/rides/:id/cancel | passenger (own), admin | cancel an active ride |
 | GET | /api/driver/rides, /api/driver/earnings | driver | own rides, own earnings |
 | POST | /api/driver/online, /api/driver/offline | driver | start / end a shift |
@@ -107,6 +108,20 @@ The map on the home page and on the booking page shows the weather, the traffic 
 
 The passenger sees every line of the price before booking. A booked ride keeps its price in `rides.price`,
 so a later price change does not touch it.
+
+## Road routes and dark theme
+
+When a ride is active, the **driver** (Orders page) and the **passenger** (Book page) see the same map with two road routes:
+blue = driver to the passenger, orange = the trip itself. The line follows real streets (not a straight line, like in Yandex Maps).
+
+- The geometry comes from the free [OSRM](https://project-osrm.org) service (OpenStreetMap data, no API key). The server asks it,
+  caches the answer, and the browser draws it with Leaflet. See `fetch_road_route()` and `GET /api/rides/:id/route` in `app.py`.
+- If the service is down, the server sends a straight line and the map draws it dashed with a note. Retry after 60 seconds.
+- There is no GPS in this project, so the driver position is simulated: the end of his last finished ride (or a fixed point of the city).
+- Set `ROUTING_AUTO=0` to switch the internet routing off (the tests do this in `conftest.py`). No database change, no migration.
+
+The moon / sun button in the header switches the **dark theme**. The choice is saved in the browser (`localStorage`); the first time the
+site follows the system setting. Colors are CSS variables, dark values are in `[data-theme="dark"]` in `style.css`; map tiles are darkened with a CSS filter.
 
 ## Business rules
 

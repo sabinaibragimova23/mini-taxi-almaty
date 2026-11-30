@@ -33,7 +33,7 @@ def set_cond(client, **values):
 
 
 def quote(client, route=ROUTE):
-    return client.post("/api/quote", json=route).get_json()
+    return client.post("/api/quote", json=route, headers=passenger(client)).get_json()
 
 
 def keys(q):
