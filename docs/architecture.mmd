@@ -1,0 +1,28 @@
+flowchart LR
+    U(["User: passenger / driver / admin"])
+
+    subgraph FE["Frontend (browser)"]
+        H["index.html + style.css"]
+        J["app.js<br/>pages for 3 roles"]
+        L["Leaflet map"]
+    end
+
+    subgraph BE["Backend"]
+        F["Flask app.py<br/>REST API, login tokens,<br/>roles, prices, reports"]
+    end
+
+    subgraph DB["Database"]
+        S[("SQLite taxi.db<br/>9 tables")]
+        M["schema.sql + migrations/"]
+    end
+
+    O["OpenStreetMap<br/>map tiles + OSRM road routes"]
+    R["Render (gunicorn)<br/>auto-deploy from GitHub main"]
+
+    U --> FE
+    J -- "JSON over HTTP<br/>/api/... + token" --> F
+    F -- "SQL queries" --> S
+    M -. "creates and updates" .-> S
+    L -. "map tiles" .-> O
+    F -. "road route" .-> O
+    R -. "hosts" .-> BE

@@ -1,0 +1,43 @@
+@startuml
+left to right direction
+skinparam packageStyle rectangle
+skinparam actorStyle awesome
+
+actor Passenger
+actor Driver
+actor Admin
+
+rectangle "MiniTaxi Almaty" {
+  usecase "Sign up / log in" as UC1
+  usecase "See price and all extra charges" as UC2
+  usecase "Book a ride" as UC3
+  usecase "Cancel a ride" as UC4
+  usecase "Rate a ride, comment, tip" as UC5
+  usecase "Save places (Home, Work)" as UC6
+  usecase "Go online / offline" as UC7
+  usecase "Complete a ride (cash or card)" as UC8
+  usecase "See own earnings" as UC9
+  usecase "Watch and cancel rides" as UC10
+  usecase "Change fare rules" as UC11
+  usecase "View tables and reports" as UC12
+}
+
+Passenger --> UC1
+Passenger --> UC2
+Passenger --> UC3
+Passenger --> UC4
+Passenger --> UC5
+Passenger --> UC6
+
+Driver --> UC1
+Driver --> UC7
+Driver --> UC8
+Driver --> UC9
+
+Admin --> UC1
+Admin --> UC10
+Admin --> UC11
+Admin --> UC12
+
+UC3 ..> UC2 : <<include>>
+@enduml

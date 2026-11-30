@@ -1,9 +1,53 @@
 # MiniTaxi · Almaty
 
-Student project "Mini Taxi Service" (Task 9): a website + backend built on our 5 tables
-PASSENGERS, DRIVERS, CARS, RIDES, PAYMENTS.
+A taxi booking website for Almaty with fair, fixed prices that the passenger sees before booking.
+Three roles: passenger, driver and admin. Backend on Flask + SQLite, frontend on HTML/CSS/JavaScript.
 
-## Run (2 commands)
+Live site: https://mini-taxi-almaty.onrender.com
+
+## Diagrams
+
+| Diagram | File |
+|---|---|
+| Use-case diagram (3 actors, 12 use cases) | [docs/use_case_diagram.png](docs/use_case_diagram.png) · source [docs/use_case.puml](docs/use_case.puml) |
+| ER diagram (9 tables with PK and FK) | [docs/erd.png](docs/erd.png) · source [docs/erd.dbml](docs/erd.dbml) |
+| Architecture (frontend, backend, database) | [docs/architecture.png](docs/architecture.png) · source [docs/architecture.mmd](docs/architecture.mmd) |
+
+![Architecture](docs/architecture.png)
+
+## Team
+
+| # | Name | Part of the project |
+|---|---|---|
+| 1 | Kelgenbayeva Sandugash | ride cancellation and penalty, ride tips |
+| 2 | Sabina Ibragimova | project base and 5 main tables, password and rating columns, ERD, driver shifts, fare rules and price popup, saved places, footer |
+| 3 | Nazerke Abdykhalyk | ride rating, comments, feedback options, tips and driver earnings |
+| 4 | Alinur Sagynbek | login with password and hashing, deploy, map home page, traffic and weather in prices, road routes, dark theme |
+| 5 | Alina Abibova | booking, QA, ride history and security tests, review editing |
+
+## Database
+
+9 tables: PASSENGERS, DRIVERS, CARS, RIDES, PAYMENTS (the 5 main ones), DRIVER_SHIFTS, FARE_RULES,
+CONDITIONS, SAVED_PLACES. All tables are in `schema.sql`. Changes to an existing `taxi.db` are in `migrations/`
+(001 to 009) and are applied automatically when the app starts. `docs/constraints_demo.sql` has 17 checks
+that show the constraints working (run them in DB Browser for SQLite).
+
+## Tests
+
+```bash
+pip install pytest
+python -m pytest
+```
+
+109 tests in `test_*.py` (booking, login and roles, ratings, cancellation, shifts, prices, saved places,
+traffic and weather, routes, security). All of them pass.
+
+## AI usage
+
+We used Claude (Anthropic) to help write code. The ideas, the design decisions, the fixes and the testing
+are ours. Details: [AI_USAGE.md](AI_USAGE.md).
+
+## Run
 
 ```bash
 pip install flask
