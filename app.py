@@ -177,6 +177,54 @@ def current_conditions(con):
             "weather": weather, "weather_mode": mode, "weather_source": source, "temp": temp}
 
 
+OSRM_URL = "https://router.project-osrm.org/route/v1/driving/%s,%s;%s,%s?overview=full&geometries=geojson"
+ROUTE_RETRY_SEC = 60        # after a failed request to the routing service, try again after this many seconds
+_route_cache = {}           # (from name, to name) -> {"at", "ok", "data"}
+
+
+def fetch_road_route(a, b):
+    """Road route between two places (dicts with name/lat/lng).
+
+    Uses the free OSRM service (OpenStreetMap data, no API key), so the line follows real streets like in Yandex Maps.
+    The result is cached. If the service is down (or ROUTING_AUTO=0, as in the tests) we return a straight line,
+    flagged source="straight", so the page still works."""
+    key = (a["name"], b["name"])
+    hit = _route_cache.get(key)
+    if hit and (hit["ok"] or time.time() - hit["at"] < ROUTE_RETRY_SEC):
+        return hit["data"]
+    km = haversine_km(a, b) * ROAD_FACTOR
+    data = {"points": [[a["lat"], a["lng"]], [b["lat"], b["lng"]]], "km": round(km, 1),
+            "min": max(5, round(km / 28 * 60 + 4)), "source": "straight"}
+    ok = False
+    if os.environ.get("ROUTING_AUTO", "1") == "1":
+        try:
+            url = OSRM_URL % (a["lng"], a["lat"], b["lng"], b["lat"])
+            req = urllib.request.Request(url, headers={"User-Agent": "MiniTaxi-student-project"})
+            with urllib.request.urlopen(req, timeout=4) as resp:
+                r = json.loads(resp.read().decode())["routes"][0]
+            data = {"points": [[lat, lng] for lng, lat in r["geometry"]["coordinates"]],
+                    "km": round(r["distance"] / 1000, 1), "min": max(1, round(r["duration"] / 60)),
+                    "source": "road"}
+            ok = True
+        except Exception:
+            ok = False
+    _route_cache[key] = {"at": time.time(), "ok": ok, "data": data}
+    return data
+
+
+def driver_start_place(db, ride, pickup):
+    """There is no GPS in this project, so the driver's position is simulated: where his last finished ride ended,
+    or a fixed point of the city for a driver without history. It is never the pickup point itself."""
+    row = db.execute("""SELECT dropoff_address FROM rides WHERE driver_id=? AND status='completed' AND ride_id<>?
+                        ORDER BY ride_id DESC LIMIT 1""", (ride["driver_id"], ride["ride_id"])).fetchone()
+    place = PLACE_BY_NAME.get(row["dropoff_address"]) if row else None
+    if place is None:
+        place = PLACES[(ride["driver_id"] * 5) % len(PLACES)]
+    if place["name"] == pickup["name"]:
+        place = PLACES[(PLACES.index(place) + 1) % len(PLACES)]
+    return place
+
+
 def haversine_km(a, b):
     r = 6371.0
     dlat = math.radians(b["lat"] - a["lat"])
@@ -913,6 +961,26 @@ def book_ride():
     db.commit()
     ride = db.execute(RIDE_SELECT + " WHERE r.ride_id=?", (cur.lastrowid,)).fetchone()
     return jsonify({**dict(ride), "quote": q}), 201
+
+
+@app.get("/api/rides/<int:ride_id>/route")
+@require("passenger", "driver", "admin")
+def ride_route(ride_id):
+    """Road route for a ride: driver -> passenger (pickup) and pickup -> drop-off. Same data for both sides."""
+    ride, err = load_owned_ride(ride_id)
+    if err:
+        return err
+    pickup = PLACE_BY_NAME.get(ride["pickup_address"])
+    dropoff = PLACE_BY_NAME.get(ride["dropoff_address"])
+    if not pickup or not dropoff:
+        return bad("Route is not available for this ride", 404)
+    start = driver_start_place(get_db(), ride, pickup)
+    return jsonify({
+        "ride_id": ride["ride_id"], "status": ride["status"],
+        "driver_position": {"name": start["name"], "lat": start["lat"], "lng": start["lng"], "simulated": True},
+        "to_passenger": {"from": start["name"], "to": pickup["name"], **fetch_road_route(start, pickup)},
+        "trip": {"from": pickup["name"], "to": dropoff["name"], **fetch_road_route(pickup, dropoff)},
+    })
 
 
 @app.post("/api/rides/<int:ride_id>/cancel")

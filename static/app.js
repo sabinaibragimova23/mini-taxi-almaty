@@ -114,6 +114,7 @@ async function afterLogin(token) {
 }
 function logout(expired = false) {
   store.set(null);
+  Object.keys(routeBoxes).forEach(sel => { routeBoxes[sel] = null; const el = $(sel); if (el) el.innerHTML = ""; });
   state.me = null;
   renderShell();
   show("home");
@@ -208,6 +209,62 @@ function pointStyle(role, hot) {
   if (hot) Object.assign(s, { color: "#c0392b", weight: 4, radius: s.radius + 2 });   // district with an accident
   return s;
 }
+
+
+/* =========================== ROAD ROUTE (shown to the driver and to the passenger) =========================== */
+/* The server returns real road geometry (OSRM / OpenStreetMap). If the routing service is down it sends a straight
+   line and source="straight": we draw it dashed, so nobody mistakes it for a street route. */
+const routeBoxes = { "#rideRoute": null, "#driverRoute": null };   // selector -> { rideId, m } for the ride drawn now
+
+async function showRideRoute(sel, ride, who = "passenger") {
+  const host = $(sel);
+  if (!host) return;
+  if (!ride) {                                  // no active ride: remove the map
+    if (routeBoxes[sel]) { routeBoxes[sel].m.map.remove(); routeBoxes[sel] = null; }
+    host.innerHTML = "";
+    return;
+  }
+  if (routeBoxes[sel] && routeBoxes[sel].rideId === ride.ride_id) return;   // already drawn, do not redraw every 5 s
+  const d = await api(`/api/rides/${ride.ride_id}/route`);
+  if (routeBoxes[sel] && routeBoxes[sel].rideId === ride.ride_id) return;
+  if (routeBoxes[sel]) routeBoxes[sel].m.map.remove();
+  const a = d.to_passenger, t = d.trip, straight = a.source === "straight" || t.source === "straight";
+  host.innerHTML = `
+    <div class="card route-card">
+      <div class="route-head">
+        <h3>${who === "driver" ? "Route for this order" : "Your driver is on the way"}</h3>
+        <div class="rchips">
+          <span class="rchip blue"><i></i>${who === "driver" ? "To passenger" : "Driver arrives"}: ${a.km} km · ~${a.min} min</span>
+          <span class="rchip orange"><i></i>Trip: ${t.km} km · ~${t.min} min</span>
+        </div>
+      </div>
+      <div class="route-map leaflet-box"></div>
+      <p class="route-note">${straight ? "Road route is not available right now, showing a straight line. " : ""}Driver position is simulated (no GPS in this project).</p>
+    </div>`;
+  const m = makeMap(host.querySelector(".route-map"));
+  if (!m) return;
+  const edge = (pts, color, dashed) => {
+    L.polyline(pts, { color: "#fff", weight: 10, opacity: .9, lineCap: "round", lineJoin: "round" }).addTo(m.layer);
+    L.polyline(pts, { color, weight: 6, opacity: 1, lineCap: "round", lineJoin: "round", dashArray: dashed ? "2 10" : null }).addTo(m.layer);
+  };
+  edge(a.points, "#2f6fed", a.source === "straight");
+  edge(t.points, "#E07A2E", t.source === "straight");
+  const dot = (pos, cls, label, text) => L.circleMarker(pos, pointStyle(cls)).bindTooltip(label, { permanent: true, direction: "top", className: "pt-tip " + text, offset: [0, -8] }).addTo(m.layer);
+  const ps = ride.pickup_address, ds = ride.dropoff_address;
+  dot([d.driver_position.lat, d.driver_position.lng], "", "Driver", "d");
+  dot(t.points[0], "a", esc(ps), "a");
+  dot(t.points[t.points.length - 1], "b", esc(ds), "b");
+  m.map.invalidateSize();
+  m.map.fitBounds(L.latLngBounds([...a.points, ...t.points]), { padding: [40, 40] });
+  routeBoxes[sel] = { rideId: ride.ride_id, m };
+}
+
+/* =========================== THEME (light / dark) =========================== */
+$("#themeBtn").addEventListener("click", () => {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem("theme", next); } catch (e) { /* private mode: theme just is not remembered */ }
+});
 
 /* home page: all pickup points, click a point to read about it */
 function drawHomeMap() {
@@ -467,6 +524,7 @@ async function renderActiveBanner() {
   $("#activeBanner").innerHTML = active ? rideBanner(active) : "";
   $("#orderBtn").dataset.blocked = active ? "1" : "";
   updateOrderBtn();
+  showRideRoute("#rideRoute", active).catch(() => {});
 }
 
 function calcLateCancelFee(price) {
@@ -872,6 +930,7 @@ async function loadOrders() {
     : state.me.online
       ? `<div class="empty waiting"><span class="pulse"></span><b>No order yet</b><br>Rides go to the online driver with the highest rating.</div>`
       : `<div class="empty waiting"><b>You are offline</b><br>Press Go online to start getting orders.</div>`;
+  showRideRoute("#driverRoute", active, "driver").catch(() => {});
   const unpaid = rides.filter(r => r.status === "completed" && r.last_payment_status === "failed");
   $("#dUnpaid").innerHTML = unpaid.map(r => `
     <div class="card alert"><b>Ride #${r.ride_id}: card declined.</b> ${esc(r.passenger_name)} · ${money(r.price)}
