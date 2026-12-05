@@ -1056,3 +1056,37 @@ table.data .act-col { white-space: nowrap; text-align: right; }
 table.data td.act-col .btn { padding: 4px 10px; font-size: 12px; }
 table.data td.act-col .btn.sure { background: var(--bad); color: #fff; }
 #addForm.editing { border-left: 3px solid var(--orange); padding-left: 12px; margin-left: -15px; }
+
+/* Language selector */
+.language-select {
+  min-width: 65px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  outline: none;
+}
+
+.language-select:focus-visible {
+  border-color: var(--blue);
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.language-select option {
+  background: var(--card);
+  color: var(--ink);
+}
+
+@media (max-width: 640px) {
+  .language-select {
+    min-width: 58px;
+    padding: 8px 6px;
+    font-size: 12px;
+  }
+}

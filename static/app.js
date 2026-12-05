@@ -84,14 +84,30 @@ const LOADERS = {
 function renderShell() {
   const me = state.me;
   const views = me ? ROLE_VIEWS[me.role] : [];
-  const guestNav = `<button data-view="home">Map</button><span class="nav-label">Log in as</span>`
-    + ["passenger", "driver", "admin"].map(r => `<button data-view="login" data-loginrole="${r}">${ROLE_NAME[r]}</button>`).join("")
-    + `<button class="signup-tab" data-signup>Sign up</button>`;
-  $("#tabs").innerHTML = !me ? guestNav : views.map(([v, label]) => `<button data-view="${v}">${label}${v === "myrides" || v === "orders" || v === "dispatch" ? ' <span class="pill" data-count hidden></span>' : ""}</button>`).join("");
-  $("#brandRole").textContent = me ? "Almaty · " + ROLE_NAME[me.role] : "Almaty";
+
+  const guestNav = `<button data-view="home">${t("Map")}</button><span class="nav-label">${t("Log in as")}</span>`
+    + ["passenger", "driver", "admin"].map(r =>
+      `<button data-view="login" data-loginrole="${r}">${t(ROLE_NAME[r])}</button>`
+    ).join("")
+    + `<button class="signup-tab" data-signup>${t("Sign up")}</button>`;
+
+  $("#tabs").innerHTML = !me
+    ? guestNav
+    : views.map(([v, label]) =>
+        `<button data-view="${v}">${t(label)}${v === "myrides" || v === "orders" || v === "dispatch" ? ' <span class="pill" data-count hidden></span>' : ""}</button>`
+      ).join("");
+
+  $("#brandRole").textContent = me
+    ? "Almaty · " + t(ROLE_NAME[me.role])
+    : "Almaty";
+
   const chip = $("#userChip");
   chip.hidden = !me;
-  if (me) chip.innerHTML = `<span class="avatar ${me.role}">${esc(me.name.slice(0, 1))}</span><span class="who"><b>${esc(me.name)}</b><small>${ROLE_NAME[me.role]}</small></span><button class="btn ghost small" id="logoutBtn">Log out</button>`;
+
+  if (me) {
+    chip.innerHTML = `<span class="avatar ${me.role}">${esc(me.name.slice(0, 1))}</span><span class="who"><b>${esc(me.name)}</b><small>${t(ROLE_NAME[me.role])}</small></span><button class="btn ghost small" id="logoutBtn">${t("Log out")}</button>`;
+  }
+
   $("#resetBtn").hidden = !(me && me.role === "admin");
   document.body.dataset.role = me ? me.role : "guest";
 }
@@ -100,14 +116,17 @@ function show(view) {
   const allowed = state.me ? ROLE_VIEWS[state.me.role].map(v => v[0]) : ["home", "login"];
   if (!allowed.includes(view)) view = allowed[0];
   state.view = view;
-  if (view === "login") {   // one login card at a time: the role chosen in the top menu
+
+  if (view === "login") {
     $("#view-login").dataset.role = state.loginRole;
-    $("#loginTitle").textContent = LOGIN_TEXT[state.loginRole][0];
-    $("#loginSub").textContent = LOGIN_TEXT[state.loginRole][1];
+    $("#loginTitle").textContent = t(LOGIN_TEXT[state.loginRole][0]);
+    $("#loginSub").textContent = t(LOGIN_TEXT[state.loginRole][1]);
   }
+
   $$("#tabs button").forEach(b => b.classList.toggle("active",
     b.dataset.view === view && (!b.dataset.loginrole || b.dataset.loginrole === state.loginRole)));
   $$(".view").forEach(v => v.classList.toggle("active", v.id === "view-" + view));
+
   if (location.hash !== "#" + view) history.replaceState(null, "", "#" + view);
   LOADERS[view]?.().catch(err => toast(err.message, true));
 }
@@ -180,10 +199,20 @@ $$(".role-card").forEach(form => {
 });
 function openSignup() {
   openModal(`
-  <h2>Create an account</h2><p class="muted">Adds a row to PASSENGERS.</p>
+  <h2>${t("Create an account")}</h2>
+  <p class="muted">${t("Adds a row to PASSENGERS.")}</p>
   ${passengerFields()}
-  <div class="actions"><button class="btn ghost" value="cancel" formnovalidate>Cancel</button><button class="btn primary">Sign up</button></div>`,
-  async fd => { const r = await api("/api/signup", { method: "POST", body: Object.fromEntries(fd) }); await afterLogin(r.token); });
+  <div class="actions">
+    <button class="btn ghost" value="cancel" formnovalidate>${t("Cancel")}</button>
+    <button class="btn primary">${t("Sign up")}</button>
+  </div>`,
+  async fd => {
+    const r = await api("/api/signup", {
+      method: "POST",
+      body: Object.fromEntries(fd)
+    });
+    await afterLogin(r.token);
+  });
 }
 $("#signupBtn").addEventListener("click", openSignup);
 document.addEventListener("click", e => {
@@ -192,10 +221,10 @@ document.addEventListener("click", e => {
 });
 
 function passengerFields() {
-  return `<label class="field"><span>full_name</span><input type="text" name="full_name" placeholder="e.g. Aidana Serikova" required></label>
-    <label class="field"><span>phone</span><input type="tel" name="phone" placeholder="+7 701 123 45 67" required></label>
-    <label class="field"><span>email (used to log in)</span><input type="email" name="email" placeholder="name@mail.kz" required></label>
-    <label class="field"><span>password (min 6)</span><input type="password" name="password" minlength="6" autocomplete="new-password" required></label>`;
+  return `<label class="field"><span>${t("full_name")}</span><input type="text" name="full_name" placeholder="${t("e.g. Aidana Serikova")}" required></label>
+    <label class="field"><span>${t("phone")}</span><input type="tel" name="phone" placeholder="+7 701 123 45 67" required></label>
+    <label class="field"><span>${t("email (used to log in)")}</span><input type="email" name="email" placeholder="name@mail.kz" required></label>
+    <label class="field"><span>${t("password (min 6)")}</span><input type="password" name="password" minlength="6" autocomplete="new-password" required></label>`;
 }
 
 function openModal(html, onSubmit) {
