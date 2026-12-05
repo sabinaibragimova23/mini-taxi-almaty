@@ -3,7 +3,9 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const money = n => (Number(n) || 0).toLocaleString("en-US") + " ₸";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const LABEL_TXT = { requested: "on the way", completed: "completed", cancelled: "cancelled", paid: "paid", failed: "failed", cash: "cash", card: "card" };
+const LABEL_TXT = { requested: "on the way", in_progress: "in progress", completed: "completed", cancelled: "cancelled", paid: "paid", failed: "failed", cash: "cash", card: "card" };
+const isActive = r => r && (r.status === "requested" || r.status === "in_progress");
+const hhmm = t => String(t || "").slice(11, 16);
 const fmtMonth = m => new Date(m + "-01T00:00").toLocaleDateString("en-US", { month: "long", year: "numeric" });
 
 /* =========================== AUTH (token per browser tab) =========================== */
@@ -38,8 +40,34 @@ function plate(p) {
   return `<span class="plate"><span class="kz">KZ</span><span class="num">${esc(num)}</span>${reg ? `<span class="reg">${reg}</span>` : ""}</span>`;
 }
 const badge = s => s ? `<span class="badge ${s}">${LABEL_TXT[s] || esc(s)}</span>` : "";
+/* Car classes (Student 2, migration 011) */
+const CLASS_INFO = {
+  economy: { name: "Economy", note: "4 seats · Elantra, Cobalt, Corolla" },
+  comfort: { name: "Comfort", note: "4 seats · Camry, Sonata, K5" },
+  minivan: { name: "Minivan", note: "6 seats · room for luggage" },
+  business: { name: "Business", note: "Lexus ES · drivers 4.8+" },
+};
+const CLASS_ICON = {
+  economy: '<svg viewBox="0 0 48 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 17v-4l5-6h20l7 6h6a2 2 0 0 1 2 2v2"/><circle cx="13" cy="18" r="3"/><circle cx="35" cy="18" r="3"/><path d="M16 18h16M4 17h6M38 17h6"/></svg>',
+  comfort: '<svg viewBox="0 0 48 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 17v-3l7-7h18l9 7h6a2 2 0 0 1 2 2v1"/><path d="M14 7l-2 6h24"/><circle cx="13" cy="18" r="3"/><circle cx="36" cy="18" r="3"/><path d="M16 18h17M3 17h7M39 17h6"/></svg>',
+  business: '<svg viewBox="0 0 48 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M2 17v-2l8-7h17l11 6h6a2 2 0 0 1 2 2v1"/><path d="M15 8l-2 6h27"/><path d="M38 4l1.2 2.4 2.6.4-1.9 1.8.5 2.6-2.4-1.3-2.4 1.3.5-2.6-1.9-1.8 2.6-.4z" fill="currentColor" stroke="none"/><circle cx="13" cy="18" r="3"/><circle cx="37" cy="18" r="3"/><path d="M16 18h18M2 17h8M40 17h6"/></svg>',
+  minivan: '<svg viewBox="0 0 48 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 17V7a2 2 0 0 1 2-2h24l10 7h3a2 2 0 0 1 2 2v3"/><path d="M12 5v7M21 5v7M4 12h36"/><circle cx="13" cy="18" r="3"/><circle cx="35" cy="18" r="3"/><path d="M16 18h16M38 17h7"/></svg>',
+};
+const classTag = c => c ? `<span class="class-tag ${esc(c)}">${CLASS_INFO[c]?.name || esc(c)}</span>` : "";
+function renderClassPick(classes) {
+  const box = $("#classPick");
+  if (!box) return;
+  if (!classes) { box.innerHTML = ""; return; }
+  box.innerHTML = classes.map(c => `
+    <button type="button" class="class-card ${c.key === state.carClass ? "on" : ""}" data-class="${c.key}" aria-pressed="${c.key === state.carClass}" ${c.free_cars ? "" : 'aria-disabled="true"'}>
+      <span class="class-ico" aria-hidden="true">${CLASS_ICON[c.key]}</span>
+      <b>${esc(c.name)}</b>
+      <span class="class-price">${money(c.price)}</span>
+      <span class="class-note">${c.free_cars ? CLASS_INFO[c.key].note : "no free cars now"}</span>
+    </button>`).join("");
+}
 
-const state = { me: null, places: [], pickup: "", dropoff: "", table: "passengers", rideFilter: "", view: null, loginRole: "passenger", cond: null };
+const state = { carClass: "economy", me: null, places: [], pickup: "", dropoff: "", table: "passengers", rideFilter: "", view: null, loginRole: "passenger", cond: null };
 
 /* =========================== ROLES & NAVIGATION =========================== */
 const ROLE_VIEWS = {
@@ -92,7 +120,7 @@ $("#tabs").addEventListener("click", e => {
 });
 const LOGIN_TEXT = {
   passenger: ["Passenger log in", "Book a taxi and see your trips."],
-  driver: ["Driver log in", "Complete assigned rides and see your earnings."],
+  driver: ["Driver log in", "Start and finish assigned rides and see your earnings."],
   admin: ["Admin log in", "Tables, rides and monthly reports."],
 };
 $("#userChip").addEventListener("click", e => { if (e.target.id === "logoutBtn") logout(); });
@@ -224,15 +252,15 @@ async function showRideRoute(sel, ride, who = "passenger") {
     host.innerHTML = "";
     return;
   }
-  if (routeBoxes[sel] && routeBoxes[sel].rideId === ride.ride_id) return;   // already drawn, do not redraw every 5 s
+  if (routeBoxes[sel] && routeBoxes[sel].rideId === ride.ride_id && routeBoxes[sel].status === ride.status) return;   // already drawn, do not redraw every 5 s
   const d = await api(`/api/rides/${ride.ride_id}/route`);
-  if (routeBoxes[sel] && routeBoxes[sel].rideId === ride.ride_id) return;
+  if (routeBoxes[sel] && routeBoxes[sel].rideId === ride.ride_id && routeBoxes[sel].status === ride.status) return;
   if (routeBoxes[sel]) routeBoxes[sel].m.map.remove();
   const a = d.to_passenger, t = d.trip, straight = a.source === "straight" || t.source === "straight";
   host.innerHTML = `
     <div class="card route-card">
       <div class="route-head">
-        <h3>${who === "driver" ? "Route for this order" : "Your driver is on the way"}</h3>
+        <h3>${who === "driver" ? "Route for this order" : ride.status === "in_progress" ? "Your trip is in progress" : "Your driver is on the way"}</h3>
         <div class="rchips">
           <span class="rchip blue"><i></i>${who === "driver" ? "To passenger" : "Driver arrives"}: ${a.km} km · ~${a.min} min</span>
           <span class="rchip orange"><i></i>Trip: ${t.km} km · ~${t.min} min</span>
@@ -256,7 +284,7 @@ async function showRideRoute(sel, ride, who = "passenger") {
   dot(t.points[t.points.length - 1], "b", esc(ds), "b");
   m.map.invalidateSize();
   m.map.fitBounds(L.latLngBounds([...a.points, ...t.points]), { padding: [40, 40] });
-  routeBoxes[sel] = { rideId: ride.ride_id, m };
+  routeBoxes[sel] = { rideId: ride.ride_id, status: ride.status, m };
 }
 
 /* =========================== THEME (light / dark) =========================== */
@@ -514,7 +542,7 @@ let rideTimers = {};
 
 async function renderActiveBanner() {
   const rides = await api("/api/my/rides");
-  const active = rides.find(r => r.status === "requested");
+  const active = rides.find(isActive);
   setCount(active ? 1 : 0);
   if (hadActive && !active) {
     const done = rides.find(r => r.ride_id === hadActive);
@@ -539,6 +567,7 @@ function calcLateCancelFee(price) {
 }
 
 function rideBanner(r) {
+  if (r.status === "in_progress") return tripBanner(r);
   const initialEtaMin = 3 + (r.ride_id % 3);
   const totalSeconds = initialEtaMin * 60;
 
@@ -595,7 +624,7 @@ showPenaltyModalIfNeeded(progress, r.ride_id);
         ${esc(r.start_time)}
         <span class="live"><i></i>${topStatusText}</span>
       </div>
-      <h3 style="margin: 6px 0;">${esc(r.driver_name)} <span class="stars">★ ${Number(r.driver_rating).toFixed(1)}</span> <span class="muted" style="font-size:12px">(${esc(r.car_model)}, ${esc(r.car_color || "")})  ${plate(r.plate_number)}</span></h3>
+      <h3 style="margin: 6px 0;">${esc(r.driver_name)} <span class="stars">★ ${Number(r.driver_rating).toFixed(1)}</span> <span class="muted" style="font-size:12px">(${esc(r.car_model)}, ${esc(r.car_color || "")})  ${plate(r.plate_number)}</span> ${classTag(r.car_class)}</h3>
       <div class="muted"><b>${esc(r.pickup_address)}</b> → ${esc(r.dropoff_address)}</div>
     </div>
     <div style="text-align: right; min-width: 230px;">
@@ -607,6 +636,22 @@ showPenaltyModalIfNeeded(progress, r.ride_id);
 }
 
 
+
+/* Passenger view while the trip is going on (Student 2): no cancel button any more */
+function tripBanner(r) {
+  return `<div class="card confirm trip-now">
+    <div style="flex: 1;">
+      <div><div class="ride-id">ride #${r.ride_id}</div>${esc(r.start_time)}
+        <span class="live"><i></i>trip in progress since ${hhmm(r.trip_started_at)}</span></div>
+      <h3 style="margin: 6px 0;">${esc(r.driver_name)} <span class="stars">★ ${Number(r.driver_rating).toFixed(1)}</span> <span class="muted" style="font-size:12px">(${esc(r.car_model)}, ${esc(r.car_color || "")})  ${plate(r.plate_number)}</span> ${classTag(r.car_class)}</h3>
+      <div class="muted">${esc(r.pickup_address)} → <b>${esc(r.dropoff_address)}</b></div>
+    </div>
+    <div class="trip-side">
+      <div class="eta">On the way to ${esc(r.dropoff_address)}</div>
+      <div class="muted" style="font-size:12px">The driver finishes the ride at the drop-off. Price: <b>${money(r.price)}</b></div>
+    </div>
+  </div>`;
+}
 
 async function syncRoute() {
   if (state.view === "book" && state.me?.role === "passenger" && state.savedFrom !== state.pickup) renderSavedPlaces().catch(() => {});
@@ -636,6 +681,7 @@ async function syncRoute() {
   }
 
   if (!state.pickup || !state.dropoff) {
+    renderClassPick(null);
     box.innerHTML = `<div class="quote-empty">Choose a route to see the price</div>`;
     return updateOrderBtn();
   }
@@ -643,8 +689,9 @@ async function syncRoute() {
   try {
     const q = await api("/api/quote", {
       method: "POST",
-      body: { pickup: state.pickup, dropoff: state.dropoff },
+      body: { pickup: state.pickup, dropoff: state.dropoff, car_class: state.carClass },
     });
+    renderClassPick(q.classes);
 
     const completedRides = Number(q.completed_rides) || 0;
     const hasDiscount = Boolean(q.has_discount);
@@ -711,6 +758,7 @@ async function syncRoute() {
     }
 
   } catch (err) {
+    renderClassPick(null);
     box.innerHTML = `<div class="quote-empty">${esc(err.message)}</div>`;
   }
   updateOrderBtn();
@@ -723,6 +771,13 @@ function updateOrderBtn() {
     btn.textContent = blocked ? "You already have a ride" : "Book a taxi";
 }
 
+$("#classPick")?.addEventListener("click", e => {
+  const c = e.target.closest("[data-class]");
+  if (!c || c.dataset.class === state.carClass) return;
+  if (c.getAttribute("aria-disabled") === "true") { toast(`No free ${CLASS_INFO[c.dataset.class].name} cars right now`, true); return; }
+  state.carClass = c.dataset.class;
+  syncRoute();
+});
 $("#pickupSelect").addEventListener("change", e => { state.pickup = e.target.value; syncRoute(); });
 $("#dropoffSelect").addEventListener("change", e => { state.dropoff = e.target.value; syncRoute(); });
 $("#swapBtn").addEventListener("click", () => { [state.pickup, state.dropoff] = [state.dropoff, state.pickup]; syncRoute(); });
@@ -758,8 +813,8 @@ $("#orderForm").addEventListener("submit", async e => {
   btn.disabled = true;
   btn.textContent = "Finding a driver...";
    try {
-    const r = await api("/api/rides", { method: "POST", body: { pickup: state.pickup, dropoff: state.dropoff } });
-    toast(`Ride #${r.ride_id} booked`);
+    const r = await api("/api/rides", { method: "POST", body: { pickup: state.pickup, dropoff: state.dropoff, car_class: state.carClass } });
+    toast(`Ride #${r.ride_id} booked · ${CLASS_INFO[r.car_class]?.name || ""}`);
     // Сохраняем ID поездки и открываем модалку предупреждения сразу при заказе
     if (penaltyDialog) {
         penaltyDialog.dataset.currentRideId = r.ride_id;
@@ -866,7 +921,7 @@ async function loadMyRides() {
   // Do not refresh the history while the passenger is writing a comment
   if (document.querySelector(".rating-comment-form")) return;
   const s = state.me.stats;
-  const active = rides.find(r => r.status === "requested");
+  const active = rides.find(isActive);
   setCount(active ? 1 : 0);
   $("#pStats").innerHTML = `
     <div class="stat"><b>${s.rides}</b><span>trips with MiniTaxi</span></div>
@@ -893,7 +948,7 @@ async function loadMyRides() {
       <td>${esc(r.start_time)}</td>
       <td class="wrap">${esc(r.pickup_address)} → ${esc(r.dropoff_address)}</td>
       <td>${esc(r.driver_name)}</td>
-      <td>${esc(r.car_model)}</td>
+      <td>${esc(r.car_model)} ${classTag(r.car_class)}</td>
       <td><b>${money(r.price)}</b></td>
       <td>${badge(r.status)}</td>
       <td>${r.last_payment_status ? badge(r.last_payment_status) + ` <span class="muted">${LABEL_TXT[r.last_payment_method]}</span>` : "—"}</td>
@@ -905,27 +960,40 @@ async function loadMyRides() {
     || '<tr><td colspan="10" class="muted">No trips yet</td></tr>'}</tbody>`;
 }
 
+/* Ride steps (Student 2): booked -> passenger in the car -> finished */
+function driverRideSteps(r) {
+  const started = r.status === "in_progress";
+  return `<ol class="ride-steps">
+    <li class="done"><b>Booked</b><span>${hhmm(r.start_time)}</span></li>
+    <li class="${started ? "done" : "now"}"><b>Trip started</b><span>${started ? hhmm(r.trip_started_at) : "waiting"}</span></li>
+    <li class="${started ? "now" : ""}"><b>Finished</b><span>${started ? "drive to " + esc(r.dropoff_address) : "—"}</span></li>
+  </ol>`;
+}
+
 /* =========================== DRIVER: ORDERS =========================== */
 async function loadOrders() {
   const [rides] = await Promise.all([api("/api/driver/rides"), refreshMe()]);
   const p = state.me.profile, cars = state.me.cars;
-  const active = rides.find(r => r.status === "requested");
+  const active = rides.find(isActive);
   setCount(active ? 1 : 0);
   $("#dHead").innerHTML = `
     <div><div class="muted" style="font-size:13px">driver #${p.driver_id} · license ${esc(p.license_number)}</div>
       <h2>${esc(p.full_name)} <span class="stars">★ ${Number(p.rating).toFixed(1)}</span></h2></div>
-    <div class="cars">${cars.map(c => `<div class="car">${plate(c.plate_number)}<span>${esc(c.model)} · ${esc(c.color || "")}</span></div>`).join("")}</div>
-    <div class="status ${active ? "busy" : state.me.online ? "free" : "off"}"><i></i>${active ? "On a ride" : state.me.online ? "Online · waiting" : "Offline"}</div>
+    <div class="cars">${cars.map(c => `<div class="car">${plate(c.plate_number)}<span>${esc(c.model)} · ${esc(c.color || "")} ${classTag(c.car_class)}</span></div>`).join("")}</div>
+    <div class="status ${active ? "busy" : state.me.online ? "free" : "off"}"><i></i>${active ? (active.status === "in_progress" ? "Trip in progress" : "Going to the passenger") : state.me.online ? "Online · waiting" : "Offline"}</div>
     <button class="btn ${state.me.online ? "ghost" : "primary"}" data-act="${state.me.online ? "offline" : "online"}">${state.me.online ? "Go offline" : "Go online"}</button>`;
   $("#dActive").innerHTML = active ? `
     <div class="card order-now">
       <div class="order-top"><span class="ride-id">ride #${active.ride_id} · ${esc(active.start_time)}</span><span class="ride-price">${money(active.price)}</span></div>
       <div class="ride-route big"><i class="dot a"></i><span>${esc(active.pickup_address)}</span><i class="dot b"></i><span>${esc(active.dropoff_address)}</span></div>
-      <div class="ride-who"><span>Passenger: <b>${esc(active.passenger_name)}</b> · ${esc(active.passenger_phone || "")}</span><span>Car: ${plate(active.plate_number)}</span></div>
-      <div class="ride-actions">
-        <button class="btn blue" data-act="complete" data-id="${active.ride_id}" data-m="cash">Complete · cash</button>
-        <button class="btn blue" data-act="complete" data-id="${active.ride_id}" data-m="card">Complete · card</button>
-        <button class="btn ghost" data-act="fail" data-id="${active.ride_id}" title="Simulate a declined card">Card declined</button>
+      <div class="ride-who"><span>Passenger: <b>${esc(active.passenger_name)}</b> · ${esc(active.passenger_phone || "")}</span><span>Car: ${plate(active.plate_number)} ${classTag(active.car_class)}</span></div>
+      ${driverRideSteps(active)}
+      <div class="ride-actions">${active.status === "requested" ? `
+        <button class="btn primary" data-act="start" data-id="${active.ride_id}">Start ride</button>
+        <span class="muted step-hint">Press it when the passenger is in the car</span>` : `
+        <button class="btn blue" data-act="complete" data-id="${active.ride_id}" data-m="cash">Finish · cash</button>
+        <button class="btn blue" data-act="complete" data-id="${active.ride_id}" data-m="card">Finish · card</button>
+        <button class="btn ghost" data-act="fail" data-id="${active.ride_id}" title="Simulate a declined card">Card declined</button>`}
       </div></div>`
     : state.me.online
       ? `<div class="empty waiting"><span class="pulse"></span><b>No order yet</b><br>Rides go to the online driver with the highest rating.</div>`
@@ -935,7 +1003,7 @@ async function loadOrders() {
   $("#dUnpaid").innerHTML = unpaid.map(r => `
     <div class="card alert"><b>Ride #${r.ride_id}: card declined.</b> ${esc(r.passenger_name)} · ${money(r.price)}
       <button class="btn primary small" data-act="pay" data-id="${r.ride_id}">Got cash</button></div>`).join("");
-  const done = rides.filter(r => r.status !== "requested");
+  const done = rides.filter(r => !isActive(r));
   $("#dHistory").innerHTML = `<thead><tr><th>#</th><th>Time</th><th>Passenger</th><th>Route</th><th>Car</th><th>Price</th><th>Status</th><th>Payment</th><th>Rating</th></tr></thead><tbody>${
     done.map(r => `<tr><td>${r.ride_id}</td><td>${esc(r.start_time)}</td><td>${esc(r.passenger_name)}</td><td class="wrap">${esc(r.pickup_address)} → ${esc(r.dropoff_address)}</td>
       <td>${plate(r.plate_number)}</td><td><b>${money(r.price)}</b></td><td>${badge(r.status)}</td><td>${badge(r.last_payment_status) || "—"}</td>
@@ -1186,15 +1254,17 @@ function fareValue(r) {
 async function renderPricePanel() {
   const fares = await api("/api/fares");
   const main = fares.filter(r => ["fixed", "per_km", "minimum"].includes(r.kind));
-  const extra = fares.filter(r => !["fixed", "per_km", "minimum"].includes(r.kind));
+  const classes = fares.filter(r => r.rule_key.startsWith("class_"));
+  const extra = fares.filter(r => !["fixed", "per_km", "minimum"].includes(r.kind) && !r.rule_key.startsWith("class_"));
   const row = r => `<tr><td><b>${esc(r.name)}</b></td><td class="num">${fareValue(r)}</td><td class="muted">${esc(r.applies_to)}</td></tr>`;
   $("#pricePanel").innerHTML = `
     <div class="price-head"><h2 id="priceDialogTitle">Prices and extra charges</h2><span class="muted">All prices in tenge. The price is fixed when you book.</span></div>
     <div class="price-cols">
-      <div><h3>Main fare</h3><table class="price-table">${main.map(row).join("")}</table></div>
+      <div><h3>Main fare</h3><table class="price-table">${main.map(row).join("")}</table>
+        <h3 style="margin-top:14px">Car class</h3><table class="price-table"><tr><td><b>Economy</b></td><td class="num">×1</td><td class="muted">The main fare as it is</td></tr>${classes.map(row).join("")}</table></div>
       <div><h3>Extra charges</h3><table class="price-table">${extra.map(row).join("") || '<tr><td class="muted">No extra charges right now</td></tr>'}</table></div>
     </div>
-    <p class="muted" style="font-size:13px;margin:12px 0 0">Extra charges add up: a night ride from the airport pays the airport surcharge and the night fare. Traffic, accidents and weather are added while they last; all extra charges together never raise the price more than ×2.</p>`;
+    <p class="muted" style="font-size:13px;margin:12px 0 0">Extra charges add up: a night ride from the airport pays the airport surcharge and the night fare. Traffic, accidents and weather are added while they last; all extra charges together never raise the price more than ×2. The car class multiplies the whole price, the minimum fare too.</p>`;
 }
 
 const pricesBtn = $("#pricesBtn");
@@ -1292,7 +1362,7 @@ $("#priceRules").addEventListener("click", async e => {
 async function loadDispatch() {
   const [s, active, hist] = await Promise.all([
     api("/api/stats"),
-    api("/api/rides?status=requested"),
+    api("/api/rides?status=active"),
     api("/api/rides?limit=150" + (state.rideFilter ? "&status=" + state.rideFilter : "")),
   ]);
   setCount(s.active_rides);
@@ -1303,13 +1373,13 @@ async function loadDispatch() {
     <div class="stat accent"><b>${money(s.month_revenue)}</b><span>revenue this month</span></div>`;
   $("#activeRides").innerHTML = active.length ? active.map(r => `
     <div class="card ride-card">
-      <div class="ride-top"><div><div class="ride-id">ride #${r.ride_id} · ${esc(r.start_time)}</div>${badge("requested")}</div>
+      <div class="ride-top"><div><div class="ride-id">ride #${r.ride_id} · ${esc(r.start_time)}</div>${badge(r.status)}${r.trip_started_at ? ` <span class="muted" style="font-size:12px">since ${hhmm(r.trip_started_at)}</span>` : ""}</div>
         <div class="ride-price">${money(r.price)}</div></div>
       <div class="ride-route"><i class="dot a"></i><span>${esc(r.pickup_address)}</span><i class="dot b"></i><span>${esc(r.dropoff_address)}</span></div>
       <div class="ride-who"><span>Passenger: ${esc(r.passenger_name)}</span><span>Driver: ${esc(r.driver_name)} · ${plate(r.plate_number)}</span></div>
       <div class="ride-actions"><button class="btn danger small" data-act="cancel" data-id="${r.ride_id}">Cancel ride</button></div></div>`).join("")
     : `<div class="empty">No rides on the way right now.</div>`;
-  const list = hist.filter(r => r.status !== "requested" || state.rideFilter);
+  const list = hist.filter(r => !isActive(r) || state.rideFilter);
   $("#historyTable").innerHTML = `<thead><tr><th>#</th><th>Time</th><th>Passenger</th><th>Driver</th><th>Route</th><th>Price</th><th>Status</th><th>Payment</th><th>Rating</th><th>Feedback</th></tr></thead><tbody>${
     list.map(r => `<tr><td>${r.ride_id}</td><td>${esc(r.start_time)}</td><td>${esc(r.passenger_name)}</td><td>${esc(r.driver_name)}</td>
       <td class="wrap">${esc(r.pickup_address)} → ${esc(r.dropoff_address)}</td><td><b>${money(r.price)}</b></td><td>${badge(r.status)}</td>
@@ -1511,13 +1581,17 @@ if (action === "select-review-rating") {
   b.disabled = true;
 
   try {
-    if (action === "complete") {
+    if (action === "start") {
+      await api(`/api/rides/${id}/start`, { method: "POST" });
+      toast(`Ride #${id} started. Finish it when you reach the drop-off`);
+
+    } else if (action === "complete") {
       await api(`/api/rides/${id}/complete`, {
         method: "POST",
         body: { method: b.dataset.m }
       });
 
-      toast(`Ride #${id} completed, payment saved`);
+      toast(`Ride #${id} finished, payment saved`);
 
     } else if (action === "fail") {
       await api(`/api/rides/${id}/complete`, {
@@ -1612,8 +1686,8 @@ if (action === "select-review-rating") {
 const TABLES = {
   passengers: { desc: "People who order rides", cols: ["passenger_id", "full_name", "phone", "email", "registration_date", "password_hash"], pk: "passenger_id", fk: {}, why: "Passenger details are stored once, not in every ride." },
   drivers: { desc: "People who drive the cars", cols: ["driver_id", "full_name", "phone", "email", "license_number", "rating", "password_hash"], pk: "driver_id", fk: {}, why: "Driver details and rating are stored once." },
-  cars: { desc: "Cars used for rides", cols: ["car_id", "driver_id", "plate_number", "model", "color"], pk: "car_id", fk: { driver_id: "DRIVERS" }, why: "A driver can change cars or have two, so car data is kept separately from the driver (see driver 3)." },
-  rides: { desc: "One row for every ride", cols: ["ride_id", "passenger_id", "driver_id", "car_id", "pickup_address", "dropoff_address", "start_time", "status", "price", "ride_rating", "ride_comment", "feedback_tags"], pk: "ride_id", fk: { passenger_id: "PASSENGERS", driver_id: "DRIVERS", car_id: "CARS" }, why: "This is the main action. It connects a passenger, a driver and a car." },
+  cars: { desc: "Cars used for rides", cols: ["car_id", "driver_id", "plate_number", "model", "color", "car_class"], pk: "car_id", fk: { driver_id: "DRIVERS" }, why: "A driver can change cars or have two, so car data is kept separately from the driver (see drivers 2 and 3). The class belongs to the car: a ride gets its class through car_id." },
+  rides: { desc: "One row for every ride", cols: ["ride_id", "passenger_id", "driver_id", "car_id", "pickup_address", "dropoff_address", "start_time", "status", "price", "ride_rating", "ride_comment", "feedback_tags", "trip_started_at", "trip_finished_at"], pk: "ride_id", fk: { passenger_id: "PASSENGERS", driver_id: "DRIVERS", car_id: "CARS" }, why: "This is the main action. It connects a passenger, a driver and a car." },
   fare_rules: { desc: "All prices and extra charges", cols: ["rule_key", "name", "kind", "amount", "applies_to", "active", "updated_at"], pk: "rule_key", fk: {}, why: "Prices are data, not code: the admin changes them in the Prices panel. A ride keeps the price saved at booking." },
   saved_places: { desc: "Passengers' favourite addresses", cols: ["place_id", "passenger_id", "label", "address", "icon", "created_at"], pk: "place_id", fk: { passenger_id: "PASSENGERS" }, why: "One passenger has many saved places (1:M). The same name twice for one passenger is refused by a UNIQUE rule." },
   driver_shifts: { desc: "When each driver was online", cols: ["shift_id", "driver_id", "started_at", "ended_at"], pk: "shift_id", fk: { driver_id: "DRIVERS" }, why: "A driver is online while their shift has no ended_at. Only online drivers get orders." },
@@ -1665,7 +1739,8 @@ async function renderSide(t, count) {
     form = `<label class="field"><span>driver_id → DRIVERS</span><select name="driver_id">${drivers.map(d => `<option value="${d.driver_id}">${d.driver_id} · ${esc(d.full_name)}</option>`).join("")}</select></label>
       <label class="field"><span>plate_number</span><input type="text" name="plate_number" placeholder="123 ABC 02" required></label>
       <label class="field"><span>model</span><input type="text" name="model" placeholder="Chevrolet Cobalt" required></label>
-      <label class="field"><span>color</span><input type="text" name="color" placeholder="white"></label>`;
+      <label class="field"><span>color</span><input type="text" name="color" placeholder="white"></label>
+      <label class="field"><span>car_class</span><select name="car_class"><option value="economy">economy</option><option value="comfort">comfort</option><option value="minivan">minivan</option><option value="business">business</option></select></label>`;
   }
   const fks = Object.entries(m.fk);
   $("#dbSide").innerHTML = `
@@ -1730,7 +1805,7 @@ const MATRIX = [
   ["PASSENGERS", "Own profile; signs up (create)", "Name + phone of the current passenger only", "Read all, add"],
   ["DRIVERS", "Name, phone, rating of own assigned driver", "Own profile", "Read all, add"],
   ["CARS", "Model, color, plate of own assigned car", "Own cars", "Read all, add"],
-  ["RIDES", "Own rides: create, cancel while active", "Own assigned rides: complete", "Read all, cancel"],
+  ["RIDES", "Own rides: create, cancel before the trip starts", "Own assigned rides: start and finish", "Read all, cancel"],
   ["SAVED_PLACES", "Own places: add, delete, see price and time", "No access", "Read all"],
   ["FARE_RULES", "Read active prices", "Read active prices", "Read all, change prices, switch extras on/off"],
   ["DRIVER_SHIFTS", "No access", "Own shifts: go online / offline", "Read all, hours report"],
@@ -1757,6 +1832,7 @@ const INFO_PAGES = {
       <li>Choose where you are and where you go: on the map, from the list or from your saved places.</li>
       <li>See the full price before you book: every extra charge is listed.</li>
       <li>The online driver with the best rating gets your order at once.</li>
+      <li>The driver presses Start ride when you are in the car and finishes the ride at the drop-off.</li>
       <li>Pay by cash or card at the end of the ride, then rate the driver.</li>
     </ol>`],
   about: ["About us", `
@@ -1765,6 +1841,7 @@ const INFO_PAGES = {
   drivers: ["For drivers", `
     <ul>
       <li>Press <b>Go online</b> when you are ready to work and <b>Go offline</b> when you finish. Orders only go to online drivers.</li>
+      <li>When the passenger is in the car, press <b>Start ride</b>; at the drop-off, press <b>Finish</b>.</li>
       <li>You cannot go offline in the middle of a ride.</li>
       <li>Your earnings by month and your hours online are in the <b>Earnings</b> tab. The top driver of the month gets a bonus.</li>
     </ul>`],
@@ -1776,6 +1853,7 @@ const INFO_PAGES = {
       <li><b>Price.</b> The price is fixed when you book. Later changes of prices do not change your ride.</li>
       <li><b>Extra charges</b> (mountains, airport, night, rush hour, traffic, accidents, weather) are shown before you book. Together they never raise the price more than ×2.</li>
       <li><b>Late cancellation.</b> If the driver has already covered 80% of the way, cancelling costs 20% of the price for rides over 1,000 ₸, or 200 ₸ for cheaper rides.</li>
+      <li><b>After the trip starts</b> the passenger can't cancel it.</li>
       <li><b>Payment</b> is by cash or card at the end of the ride. If a card is declined, the ride must be paid again.</li>
       <li>One passenger can have one active ride at a time.</li>
     </ul>`],

@@ -82,7 +82,7 @@
       </form>
       <form class="card role-card" data-role="driver">
         <h2>Driver</h2>
-        <p class="muted">Complete assigned rides and see your earnings.</p>
+        <p class="muted">Start and finish assigned rides and see your earnings.</p>
         <label class="field"><span>Email or phone</span><input type="text" name="login" placeholder="name@mail.kz or +7 7XX XXX XX XX" autocomplete="username" required></label>
         <label class="field"><span>Password</span><input type="password" name="password" autocomplete="current-password" required></label>
         <button class="btn blue">Log in</button>
@@ -117,6 +117,7 @@
             <label class="field"><span>To</span><select id="dropoffSelect" required></select></label>
           </div>
         </div>
+        <div class="class-pick" id="classPick" aria-label="Car class"></div>
         <div class="quote" id="quoteBox"><div class="quote-empty">Choose a route to see the price</div></div>
         <button class="btn primary big" type="submit" id="orderBtn">Book a taxi</button>
         <p class="hint">Pay by cash or card at the end of the ride.</p>
@@ -178,7 +179,7 @@
     <div class="stats" id="stats"></div>
     <div class="section-head">
       <h2>Rides on the way</h2>
-      <p class="muted">Drivers complete rides themselves. The admin can cancel a ride if needed.</p>
+      <p class="muted">Drivers start and finish rides themselves. The admin can cancel a ride if needed.</p>
     </div>
     <div class="active-list" id="activeRides"></div>
     <div class="section-head with-filter">
@@ -253,19 +254,15 @@
         <ul><li>Phone numbers and emails of passengers</li><li>Phone numbers and license numbers of drivers</li><li>Payment history</li></ul>
         <p class="muted">Drivers see a passenger's phone only during the ride.</p></div>
       <div class="card info"><h3>Transaction example</h3>
-        <p>Completing a ride runs two statements together:</p>
-        <ol><li><code>UPDATE rides SET status='completed'</code></li><li><code>INSERT INTO payments …</code></li></ol>
-        <p class="muted">If either fails, both are rolled back, so a ride can't be completed without a payment record.</p></div>
-      <div class="card info"><h3>Limitation</h3>
-        <p>Passengers and drivers log in with a phone number only. Our schema has no password field.</p>
-        <p class="muted">To fix: SMS codes or a password hash column.</p></div>
+        <p>Finishing a ride runs two statements together:</p>
+        <ol><li><code>UPDATE rides SET status='completed', trip_finished_at=…</code></li><li><code>INSERT INTO payments …</code></li></ol>
+        <p class="muted">If either fails, both are rolled back, so a ride can't be finished without a payment record.</p></div>
+      <div class="card info"><h3>Passwords</h3>
+        <p>Passwords are stored only as a hash in <code>password_hash</code> (werkzeug), never as text.</p>
+        <p class="muted">Not done yet: a code by SMS and a "forgot password" link.</p></div>
     </div>
     <div class="section-head"><h2>Project areas</h2></div>
     <div class="areas" id="areas"></div>
-    <div class="rule">
-      <strong>Whole-team rule</strong>
-      <p>Everyone works every week and understands the whole Information System: what each major part does, why it exists, and how it connects to the system.</p>
-    </div>
   </section>
 </main>
 

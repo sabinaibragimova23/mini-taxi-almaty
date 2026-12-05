@@ -83,3 +83,20 @@ INSERT INTO saved_places (passenger_id, label, address, icon, created_at) VALUES
 -- 17. FOREIGN KEY: a place for a passenger that does not exist
 INSERT INTO saved_places (passenger_id, label, address, icon, created_at) VALUES (99, 'Home', 'Mega Alma-Ata Mall', 'home', '2026-11-27 12:00');
 -- expected: FOREIGN KEY constraint failed
+
+-- 18. CHECK: a ride can't finish before it started
+UPDATE rides SET trip_started_at = '2026-12-05 12:00', trip_finished_at = '2026-12-05 11:00' WHERE ride_id = 1;
+-- expected: CHECK constraint failed
+
+-- 19. CHECK: 'in_progress' is a valid status now
+UPDATE rides SET status = 'in_progress', trip_started_at = '2026-12-05 12:00' WHERE ride_id = 1;
+-- expected: works (1 row changed). Undo it with:
+UPDATE rides SET status = 'completed', trip_started_at = NULL WHERE ride_id = 1;
+
+-- 20. CHECK: only four car classes (economy, comfort, minivan, business)
+UPDATE cars SET car_class = 'vip' WHERE car_id = 1;
+-- expected: CHECK constraint failed
+
+-- 21. NOT NULL: a car must have a class
+UPDATE cars SET car_class = NULL WHERE car_id = 1;
+-- expected: NOT NULL constraint failed

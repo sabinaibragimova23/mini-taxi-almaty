@@ -31,6 +31,7 @@ erDiagram
         TEXT plate_number "NOT NULL, UNIQUE"
         TEXT model "NOT NULL"
         TEXT color
+        TEXT car_class "economy, comfort, minivan, business"
     }
     RIDES {
         INTEGER ride_id PK
@@ -40,12 +41,14 @@ erDiagram
         TEXT pickup_address "NOT NULL"
         TEXT dropoff_address "NOT NULL"
         TEXT start_time "NOT NULL"
-        TEXT status "requested, completed, cancelled"
+        TEXT status "requested, in_progress, completed, cancelled"
         INTEGER price "KZT, CHECK > 0"
         INTEGER ride_rating "CHECK 1 to 5"
         TEXT ride_comment "max 1000 chars"
         TEXT feedback_tags
         TEXT rated_at
+        TEXT trip_started_at "Start ride"
+        TEXT trip_finished_at "Finish, CHECK >= start"
     }
     PAYMENTS {
         INTEGER payment_id PK

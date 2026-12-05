@@ -99,8 +99,25 @@ DEFAULT_FARE_RULES = [
     ("accident", "Accident in the area", "multiplier", 1.2, "Accident in the district of the pickup or drop-off"),
     ("rain", "Rain", "multiplier", 1.1, "It is raining in Almaty (live weather)"),
     ("snow", "Snow", "multiplier", 1.25, "It is snowing in Almaty (live weather)"),
+    # car classes (migration 011): not an extra charge, so not part of the x2 limit
+    ("class_comfort", "Comfort class", "multiplier", 1.3, "Comfort car (Camry, Sonata, K5): more space, newer car"),
+    ("class_minivan", "Minivan class", "multiplier", 1.6, "Minivan for up to 6 people or a lot of luggage"),
+    ("class_business", "Business class", "multiplier", 2.0, "Business car (Lexus ES): leather seats, drivers rated 4.8+"),
 ]
-CORE_RULES = ("base", "per_km", "minimum")   # always on: cannot be switched off
+CORE_RULES = ("base", "per_km", "minimum", "class_comfort", "class_minivan", "class_business")   # always on: cannot be switched off
+
+# Car classes (Student 2, migration 011). The class belongs to the car (CARS.car_class),
+# a ride gets its class through car_id, so it is not stored twice.
+CAR_CLASSES = {
+    "economy": {"name": "Economy", "seats": 4, "rule": None},
+    "comfort": {"name": "Comfort", "seats": 4, "rule": "class_comfort"},
+    "minivan": {"name": "Minivan", "seats": 6, "rule": "class_minivan"},
+    "business": {"name": "Business", "seats": 4, "rule": "class_business"},   # migration 012
+}
+COMFORT_MODELS = ("Toyota Camry 70", "Kia K5", "Hyundai Sonata")
+DEMO_MINIVAN = (2, "455 MNV 02", "Hyundai Staria", "black", "minivan")   # driver 2 has a second car
+DEMO_BUSINESS = (4, "100 LXS 02", "Lexus ES 250", "black", "business")   # driver 4 (rating 4.9) has a second car
+BUSINESS_MIN_RATING = 4.8          # only top drivers may drive Business
 
 
 def load_fare_rules(con):
@@ -234,10 +251,14 @@ def haversine_km(a, b):
     return 2 * r * math.asin(math.sqrt(h))
 
 
-def quote(pickup_name, dropoff_name, when=None, rules=None, conditions=None):
+def quote(pickup_name, dropoff_name, when=None, rules=None, conditions=None, car_class="economy"):
     """Price of a ride, calculated from the FARE_RULES table, with a line for every charge.
     conditions = current_conditions(...) adds traffic / accident / weather. Without it only the
-    time-based rules apply (used for old demo rides and in tests)."""
+    time-based rules apply (used for old demo rides and in tests).
+    car_class: economy / comfort / minivan. Comfort and Minivan multiply the whole price,
+    the minimum fare too, after the extra charges (the x2 limit is only for extra charges)."""
+    if car_class not in CAR_CLASSES:
+        raise ValueError("Car class must be Economy, Comfort, Minivan or Business")
     a, b = PLACE_BY_NAME.get(pickup_name), PLACE_BY_NAME.get(dropoff_name)
     if not a or not b:
         raise ValueError("Choose pickup and drop-off points from the list")
@@ -287,8 +308,14 @@ def quote(pickup_name, dropoff_name, when=None, rules=None, conditions=None):
             total_factor *= factor
             applied.append(key)
 
+    class_rule = CAR_CLASSES[car_class]["rule"]
+    class_factor = rules[class_rule]["amount"] if class_rule and class_rule in rules else 1.0
+    if class_factor > 1.0:
+        add(class_rule, f"{rules[class_rule]['name']} x{class_factor:g}", price * (class_factor - 1))
+        price *= class_factor
+
     rounded = int(round(price / 10.0)) * 10
-    minimum = rules["minimum"]["amount"]
+    minimum = rules["minimum"]["amount"] * class_factor
     if rounded < minimum:
         add("minimum", f"{rules['minimum']['name']} {minimum:g} ₸", minimum - sum(l["kzt"] for l in lines))
         rounded = int(minimum)
@@ -317,6 +344,7 @@ def quote(pickup_name, dropoff_name, when=None, rules=None, conditions=None):
         "mountain": mountain and on("mountain"),
         "airport": airport and on("airport"),
         "extras": applied,
+        "car_class": car_class,
     }
 
 
@@ -368,6 +396,9 @@ def init_db(force=False):
     """)
     if fresh:
         seed(con)
+        seed_trip_times(con)
+        seed_car_classes(con)
+        seed_business_car(con)
     else:
         migrate_auth(con)
         migrate_shifts(con)
@@ -375,6 +406,10 @@ def init_db(force=False):
         insert_default_conditions(con)   # migration 007
     migrate_review_timestamp(con)   # migration 008: original review submission time
     migrate_ride_tips(con)          # migration 009: optional passenger tips
+    migrate_ride_status(con)        # migration 010: in_progress status, trip start and finish time
+    migrate_car_class(con)          # migration 011: Economy / Comfort / Minivan
+    migrate_business_class(con)     # migration 012: Business
+    insert_default_fares(con)       # adds the class prices to an old database
     con.commit()
     con.close()
 
@@ -420,6 +455,93 @@ def migrate_ride_tips(con):
             created_at TEXT NOT NULL
         )
     """)
+
+
+def seed_car_classes(con):
+    """Migration 011 demo data: comfort models get the Comfort class, driver 2 gets a minivan as a second car."""
+    con.execute(f"UPDATE cars SET car_class='comfort' WHERE model IN ({','.join('?' * len(COMFORT_MODELS))})",
+                COMFORT_MODELS)
+    if con.execute("SELECT 1 FROM drivers WHERE driver_id=?", (DEMO_MINIVAN[0],)).fetchone():
+        con.execute("""INSERT OR IGNORE INTO cars(driver_id, plate_number, model, color, car_class)
+                       VALUES (?,?,?,?,?)""", DEMO_MINIVAN)
+
+
+def seed_business_car(con):
+    """Migration 012 demo data: driver 4 gets a Lexus for the Business class."""
+    if con.execute("SELECT 1 FROM drivers WHERE driver_id=?", (DEMO_BUSINESS[0],)).fetchone():
+        con.execute("""INSERT OR IGNORE INTO cars(driver_id, plate_number, model, color, car_class)
+                       VALUES (?,?,?,?,?)""", DEMO_BUSINESS)
+
+
+def migrate_car_class(con):
+    """Migration 011 (Student 2): CARS.car_class with a CHECK. Old cars become Economy,
+    then the demo comfort cars and the demo minivan are set like in a new database."""
+    cols = [r[1] for r in con.execute("PRAGMA table_info(cars)")]
+    if "car_class" not in cols:
+        con.execute("""ALTER TABLE cars ADD COLUMN car_class TEXT NOT NULL DEFAULT 'economy'
+                       CHECK (car_class IN ('economy','comfort','minivan','business'))""")
+        seed_car_classes(con)
+
+
+def migrate_business_class(con):
+    """Migration 012 (Student 2): the Business class. If the CARS table was made by migration 011
+    with only three classes in the CHECK, the table is rebuilt once (SQLite can't change a CHECK)
+    and all cars are copied. Then driver 4 gets the demo Lexus."""
+    sql = con.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='cars'").fetchone()[0]
+    if "'business'" not in sql:
+        new_sql = re.sub(r"'minivan'\s*\)", "'minivan','business')", sql, count=1)
+        new_sql = re.sub(r"CREATE TABLE\s+(IF NOT EXISTS\s+)?\"?cars\"?", "CREATE TABLE cars_new", new_sql, count=1)
+        cols = ", ".join(r[1] for r in con.execute("PRAGMA table_info(cars)"))
+        con.commit()
+        con.execute("PRAGMA foreign_keys = OFF")
+        con.execute(new_sql)
+        con.execute(f"INSERT INTO cars_new ({cols}) SELECT {cols} FROM cars")
+        con.execute("DROP TABLE cars")
+        con.execute("ALTER TABLE cars_new RENAME TO cars")
+        con.commit()
+        con.execute("PRAGMA foreign_keys = ON")
+    seed_business_car(con)
+
+
+def seed_trip_times(con):
+    """Demo data for migration 010: completed demo rides get a start and finish time
+    (pickup 3-7 min after booking, trip 10-34 min), so the trip-time query has data."""
+    con.execute("""UPDATE rides SET
+        trip_started_at  = strftime('%Y-%m-%d %H:%M', start_time, '+' || (3 + ride_id % 5) || ' minutes'),
+        trip_finished_at = strftime('%Y-%m-%d %H:%M', start_time, '+' || (3 + ride_id % 5 + 10 + (ride_id * 7) % 25) || ' minutes')
+        WHERE status = 'completed' AND trip_started_at IS NULL""")
+
+
+def migrate_ride_status(con):
+    """Migration 010 (Student 2): the driver starts and finishes the ride.
+    Adds 'in_progress' to the CHECK on rides.status and two columns: trip_started_at, trip_finished_at.
+    SQLite can't change a CHECK with ALTER TABLE, so the table is rebuilt once and the data is copied."""
+    sql = con.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='rides'").fetchone()[0]
+    if "'in_progress'" not in sql:
+        new_sql = re.sub(r"CHECK\s*\(\s*status\s+IN\s*\(\s*'requested'\s*,\s*'completed'\s*,\s*'cancelled'\s*\)\s*\)",
+                         "CHECK (status IN ('requested','in_progress','completed','cancelled'))", sql)
+        new_sql = re.sub(r"CREATE TABLE\s+(IF NOT EXISTS\s+)?\"?rides\"?", "CREATE TABLE rides_new", new_sql, count=1)
+        end = new_sql.rstrip().rfind(")")            # the last ")" closes the column list
+        new_sql = new_sql[:end].rstrip() + """,
+    trip_started_at  TEXT,
+    trip_finished_at TEXT,
+    CHECK (trip_finished_at IS NULL OR trip_started_at IS NULL OR trip_finished_at >= trip_started_at)
+)"""
+        cols = ", ".join(r[1] for r in con.execute("PRAGMA table_info(rides)"))
+        con.commit()
+        con.execute("PRAGMA foreign_keys = OFF")
+        con.execute(new_sql)
+        con.execute(f"INSERT INTO rides_new ({cols}) SELECT {cols} FROM rides")
+        con.execute("DROP TABLE rides")
+        con.execute("ALTER TABLE rides_new RENAME TO rides")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_rides_passenger ON rides(passenger_id)")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_rides_driver ON rides(driver_id)")
+        con.commit()
+        con.execute("PRAGMA foreign_keys = ON")
+    cols = [r[1] for r in con.execute("PRAGMA table_info(rides)")]
+    for col in ("trip_started_at", "trip_finished_at"):
+        if col not in cols:
+            con.execute(f"ALTER TABLE rides ADD COLUMN {col} TEXT")
 
 
 def migrate_shifts(con):
@@ -616,10 +738,12 @@ def now_str():
     return now_local().strftime("%Y-%m-%d %H:%M")
 
 
+ACTIVE_STATUSES = ("requested", "in_progress")   # a ride is active until it is completed or cancelled
+
 RIDE_SELECT = """
 SELECT r.*, p.full_name AS passenger_name, p.phone AS passenger_phone,
        d.full_name AS driver_name, d.phone AS driver_phone, d.rating AS driver_rating,
-       c.model AS car_model, c.plate_number, c.color AS car_color,
+       c.model AS car_model, c.plate_number, c.color AS car_color, c.car_class,
        (SELECT payment_status FROM payments x WHERE x.ride_id = r.ride_id
           ORDER BY x.payment_id DESC LIMIT 1) AS last_payment_status,
        (SELECT method FROM payments x WHERE x.ride_id = r.ride_id
@@ -674,6 +798,17 @@ def api_places():
     return jsonify(PLACES)
 
 
+def free_cars(db, car_class):
+    """Cars of this class whose driver is online and not on a ride right now."""
+    return db.execute("""
+        SELECT COUNT(*) FROM cars c JOIN drivers d ON d.driver_id = c.driver_id
+        WHERE c.car_class = ?
+          AND (c.car_class <> 'business' OR d.rating >= ?)
+          AND EXISTS (SELECT 1 FROM driver_shifts s WHERE s.driver_id=c.driver_id AND s.ended_at IS NULL)
+          AND NOT EXISTS (SELECT 1 FROM rides r WHERE r.driver_id=c.driver_id AND r.status IN ('requested','in_progress'))
+    """, (car_class, BUSINESS_MIN_RATING)).fetchone()[0]
+
+
 @app.post("/api/quote")
 @require("passenger", "driver", "admin")
 def api_quote():
@@ -699,7 +834,17 @@ def api_quote():
         has_discount = completed_rides > 0 and completed_rides % 10 == 0
 
         db_conn = get_db() if 'get_db' in globals() else db.get_db()
-        q = quote(b.get("pickup"), b.get("dropoff"), conditions=current_conditions(db_conn))
+        car_class = b.get("car_class") or "economy"
+        cond, rules = current_conditions(db_conn), load_fare_rules(db_conn)
+        q = quote(b.get("pickup"), b.get("dropoff"), rules=rules, conditions=cond, car_class=car_class)
+        # price of the same route in every class, and how many free cars of that class are online now
+        q["classes"] = []
+        for key, c in CAR_CLASSES.items():
+            price = quote(b.get("pickup"), b.get("dropoff"), rules=rules, conditions=cond, car_class=key)["price"]
+            if has_discount:
+                price -= round(price * 0.05)
+            q["classes"].append({"key": key, "name": c["name"], "seats": c["seats"], "price": price,
+                                 "free_cars": free_cars(db_conn, key)})
         
         q["completed_rides"] = completed_rides
         q["has_discount"] = has_discount
@@ -930,7 +1075,7 @@ def delete_place(place_id):
 @require("passenger")
 def my_rides():
     return jsonify(rows(get_db().execute(
-        RIDE_SELECT + " WHERE r.passenger_id=? ORDER BY (r.status='requested') DESC, r.start_time DESC",
+        RIDE_SELECT + " WHERE r.passenger_id=? ORDER BY (r.status IN ('requested','in_progress')) DESC, r.start_time DESC",
         (g.user["id"],))))
 
 
@@ -939,20 +1084,29 @@ def my_rides():
 def book_ride():
     """Main action of the system: a passenger books a ride."""
     b, db, pid = body(), get_db(), g.user["id"]
-    if db.execute("SELECT 1 FROM rides WHERE passenger_id=? AND status='requested'", (pid,)).fetchone():
+    if db.execute("SELECT 1 FROM rides WHERE passenger_id=? AND status IN ('requested','in_progress')", (pid,)).fetchone():
         return bad("You already have an active ride", 409)
+    car_class = b.get("car_class") or "economy"
     try:
-        q = quote(b.get("pickup"), b.get("dropoff"), conditions=current_conditions(db))
+        q = quote(b.get("pickup"), b.get("dropoff"), conditions=current_conditions(db), car_class=car_class)
     except ValueError as e:
         return bad(str(e))
-    # an online, free driver with a car, highest rating first
+    # 10th ride loyalty discount: the same 5% the passenger saw in the quote
+    done = db.execute("SELECT COUNT(*) FROM rides WHERE passenger_id=? AND status='completed'", (pid,)).fetchone()[0]
+    if done > 0 and done % 10 == 0:
+        q["price"] -= round(q["price"] * 0.05)
+    # an online, free driver with a car of the chosen class, highest rating first
     pick = db.execute("""
         SELECT d.driver_id, c.car_id FROM drivers d
-        JOIN cars c ON c.driver_id = d.driver_id
-        WHERE NOT EXISTS (SELECT 1 FROM rides r WHERE r.driver_id=d.driver_id AND r.status='requested')
+        JOIN cars c ON c.driver_id = d.driver_id AND c.car_class = ?
+        WHERE (c.car_class <> 'business' OR d.rating >= ?)
+          AND NOT EXISTS (SELECT 1 FROM rides r WHERE r.driver_id=d.driver_id AND r.status IN ('requested','in_progress'))
           AND EXISTS (SELECT 1 FROM driver_shifts s WHERE s.driver_id=d.driver_id AND s.ended_at IS NULL)
-        ORDER BY d.rating DESC, RANDOM() LIMIT 1""").fetchone()
+        ORDER BY d.rating DESC, RANDOM() LIMIT 1""", (car_class, BUSINESS_MIN_RATING)).fetchone()
     if not pick:
+        if car_class != "economy":
+            return bad(f"No free {CAR_CLASSES[car_class]['name']} cars right now. Try another class "
+                       "or try again in a few minutes.", 409)
         return bad("All drivers are busy or offline right now. Please try again in a few minutes.", 409)
     cur = db.execute("""INSERT INTO rides(passenger_id, driver_id, car_id, pickup_address, dropoff_address,
                                           start_time, status, price)
@@ -989,7 +1143,9 @@ def cancel_ride(ride_id):
     ride, err = load_owned_ride(ride_id)
     if err:
         return err
-    if ride["status"] != "requested":
+    if ride["status"] == "in_progress" and g.user["role"] == "passenger":
+        return bad("The trip has already started and can't be cancelled", 409)
+    if ride["status"] not in ACTIVE_STATUSES:
         return bad("Only an active ride can be cancelled", 409)
     get_db().execute("UPDATE rides SET status='cancelled' WHERE ride_id=?", (ride_id,))
     get_db().commit()
@@ -1132,7 +1288,7 @@ def go_offline():
     shift = open_shift(did)
     if not shift:
         return bad("You are already offline", 409)
-    if db.execute("SELECT 1 FROM rides WHERE driver_id=? AND status='requested'", (did,)).fetchone():
+    if db.execute("SELECT 1 FROM rides WHERE driver_id=? AND status IN ('requested','in_progress')", (did,)).fetchone():
         return bad("Finish your current ride before going offline", 409)
     db.execute("UPDATE driver_shifts SET ended_at=? WHERE shift_id=?", (now_str(), shift["shift_id"]))
     db.commit()
@@ -1143,10 +1299,10 @@ def go_offline():
 @require("driver")
 def driver_rides():
     data = rows(get_db().execute(
-        RIDE_SELECT + " WHERE r.driver_id=? ORDER BY (r.status='requested') DESC, r.start_time DESC LIMIT 200",
+        RIDE_SELECT + " WHERE r.driver_id=? ORDER BY (r.status IN ('requested','in_progress')) DESC, r.start_time DESC LIMIT 200",
         (g.user["id"],)))
     for r in data:
-        if r["status"] != "requested":      # passenger phone only while the ride is active
+        if r["status"] not in ACTIVE_STATUSES:      # passenger phone only while the ride is active
             r["passenger_phone"] = None
         r.pop("driver_phone", None)
     return jsonify(data)
@@ -1332,6 +1488,21 @@ def driver_earnings():
     })
 
 
+@app.post("/api/rides/<int:ride_id>/start")
+@require("driver")
+def start_ride(ride_id):
+    """Driver picked up the passenger: requested -> in_progress (Student 2, migration 010)."""
+    ride, err = load_owned_ride(ride_id)
+    if err:
+        return err
+    if ride["status"] != "requested":
+        return bad("Only a ride that is waiting for pickup can be started", 409)
+    db = get_db()
+    db.execute("UPDATE rides SET status='in_progress', trip_started_at=? WHERE ride_id=?", (now_str(), ride_id))
+    db.commit()
+    return jsonify({"ride_id": ride_id, "status": "in_progress"})
+
+
 @app.post("/api/rides/<int:ride_id>/complete")
 @require("driver")
 def complete_ride(ride_id):
@@ -1343,13 +1514,15 @@ def complete_ride(ride_id):
     ride, err = load_owned_ride(ride_id)
     if err:
         return err
-    if ride["status"] != "requested":
-        return bad("Only an active ride can be completed", 409)
+    if ride["status"] == "requested":
+        return bad("Start the ride first: press Start ride when the passenger is in the car", 409)
+    if ride["status"] != "in_progress":
+        return bad("Only a ride in progress can be finished", 409)
     status = "failed" if (method == "card" and b.get("simulate_fail")) else "paid"
     db = get_db()
     try:
         db.execute("BEGIN")
-        db.execute("UPDATE rides SET status='completed' WHERE ride_id=?", (ride_id,))
+        db.execute("UPDATE rides SET status='completed', trip_finished_at=? WHERE ride_id=?", (now_str(), ride_id))
         db.execute("""INSERT INTO payments(ride_id, amount, method, payment_status, paid_at)
                       VALUES (?,?,?,?,?)""", (ride_id, ride["price"], method, status, now_str()))
         db.commit()
@@ -1392,9 +1565,9 @@ def api_stats():
         "cars": one("SELECT COUNT(*) FROM cars"),
         "rides": one("SELECT COUNT(*) FROM rides"),
         "payments": one("SELECT COUNT(*) FROM payments"),
-        "active_rides": one("SELECT COUNT(*) FROM rides WHERE status='requested'"),
+        "active_rides": one("SELECT COUNT(*) FROM rides WHERE status IN ('requested','in_progress')"),
         "free_drivers": one("""SELECT COUNT(*) FROM drivers d WHERE EXISTS (SELECT 1 FROM cars c WHERE c.driver_id=d.driver_id)
-                               AND NOT EXISTS (SELECT 1 FROM rides r WHERE r.driver_id=d.driver_id AND r.status='requested')
+                               AND NOT EXISTS (SELECT 1 FROM rides r WHERE r.driver_id=d.driver_id AND r.status IN ('requested','in_progress'))
                                AND EXISTS (SELECT 1 FROM driver_shifts s WHERE s.driver_id=d.driver_id AND s.ended_at IS NULL)"""),
         "online_drivers": one("SELECT COUNT(*) FROM driver_shifts WHERE ended_at IS NULL"),
         "month_revenue": db.execute(
@@ -1453,7 +1626,7 @@ def list_drivers():
                (d.password_hash IS NOT NULL AND d.password_hash != '') AS password_hash,
           (SELECT COUNT(*) FROM cars c WHERE c.driver_id=d.driver_id) AS cars_count,
           (SELECT COUNT(*) FROM rides r WHERE r.driver_id=d.driver_id AND r.status='completed') AS rides_done,
-          EXISTS (SELECT 1 FROM rides r WHERE r.driver_id=d.driver_id AND r.status='requested') AS busy
+          EXISTS (SELECT 1 FROM rides r WHERE r.driver_id=d.driver_id AND r.status IN ('requested','in_progress')) AS busy
         FROM drivers d ORDER BY d.driver_id""")))
 
 
@@ -1507,10 +1680,13 @@ def add_car():
         return bad("Plate format: 123 ABC 02")
     if len(model) < 2:
         return bad("Enter the car model")
+    car_class = b.get("car_class") or "economy"
+    if car_class not in CAR_CLASSES:
+        return bad("Car class must be economy, comfort, minivan or business")
     try:
         cur = get_db().execute(
-            "INSERT INTO cars(driver_id, plate_number, model, color) VALUES (?,?,?,?)",
-            (b.get("driver_id"), plate, model, color or None))
+            "INSERT INTO cars(driver_id, plate_number, model, color, car_class) VALUES (?,?,?,?,?)",
+            (b.get("driver_id"), plate, model, color or None, car_class))
         get_db().commit()
     except sqlite3.IntegrityError as e:
         if "FOREIGN KEY" in str(e) or "NOT NULL" in str(e):
@@ -1523,11 +1699,13 @@ def add_car():
 @require("admin")
 def list_rides():
     sql, args, where = RIDE_SELECT, [], []
-    if request.args.get("status"):
+    if request.args.get("status") == "active":
+        where.append("r.status IN ('requested','in_progress')")
+    elif request.args.get("status"):
         where.append("r.status = ?"); args.append(request.args["status"])
     if where:
         sql += " WHERE " + " AND ".join(where)
-    sql += " ORDER BY (r.status='requested') DESC, r.start_time DESC LIMIT ?"
+    sql += " ORDER BY (r.status IN ('requested','in_progress')) DESC, r.start_time DESC LIMIT ?"
     args.append(int(request.args.get("limit", 200)))
     return jsonify(rows(get_db().execute(sql, args)))
 

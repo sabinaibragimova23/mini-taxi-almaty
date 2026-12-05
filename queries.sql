@@ -82,3 +82,35 @@ SELECT address, COUNT(*) AS saved_by
 FROM saved_places
 GROUP BY address
 ORDER BY saved_by DESC;
+
+-- 12) Rides going on right now: the driver has started them but not finished yet
+SELECT r.ride_id, d.full_name AS driver, r.pickup_address, r.dropoff_address, r.trip_started_at
+FROM rides r JOIN drivers d ON d.driver_id = r.driver_id
+WHERE r.status = 'in_progress'
+ORDER BY r.trip_started_at;
+
+-- 13) How long finished trips really took (minutes from Start ride to Finish), per driver
+SELECT d.full_name AS driver,
+       COUNT(*) AS trips,
+       ROUND(AVG((julianday(r.trip_finished_at) - julianday(r.trip_started_at)) * 24 * 60), 1) AS avg_minutes
+FROM rides r JOIN drivers d ON d.driver_id = r.driver_id
+WHERE r.trip_started_at IS NOT NULL AND r.trip_finished_at IS NOT NULL
+GROUP BY d.driver_id
+ORDER BY avg_minutes;
+
+-- 14) Rides and money by car class (the class comes from CARS through car_id)
+SELECT c.car_class,
+       COUNT(*)            AS rides,
+       SUM(r.price)        AS total_kzt,
+       ROUND(AVG(r.price)) AS avg_price_kzt
+FROM rides r JOIN cars c ON c.car_id = r.car_id
+WHERE r.status = 'completed'
+GROUP BY c.car_class
+ORDER BY total_kzt DESC;
+
+-- 15) Free cars of each class right now (driver online and not on a ride)
+SELECT c.car_class, COUNT(*) AS free_cars
+FROM cars c
+WHERE EXISTS (SELECT 1 FROM driver_shifts s WHERE s.driver_id = c.driver_id AND s.ended_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM rides r WHERE r.driver_id = c.driver_id AND r.status IN ('requested','in_progress'))
+GROUP BY c.car_class;

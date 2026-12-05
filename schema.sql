@@ -26,7 +26,9 @@ CREATE TABLE IF NOT EXISTS cars (
     driver_id    INTEGER NOT NULL REFERENCES drivers(driver_id),
     plate_number TEXT    NOT NULL UNIQUE,
     model        TEXT    NOT NULL,
-    color        TEXT
+    color        TEXT,
+    car_class    TEXT    NOT NULL DEFAULT 'economy'
+                 CHECK (car_class IN ('economy','comfort','minivan','business'))   -- migrations 011, 012
 );
 
 CREATE TABLE IF NOT EXISTS rides (
@@ -38,11 +40,14 @@ CREATE TABLE IF NOT EXISTS rides (
     dropoff_address TEXT    NOT NULL,
     start_time      TEXT    NOT NULL,
     status          TEXT    NOT NULL DEFAULT 'requested'
-                    CHECK (status IN ('requested','completed','cancelled')),
+                    CHECK (status IN ('requested','in_progress','completed','cancelled')),
     price           INTEGER NOT NULL CHECK (price > 0),
     ride_rating     INTEGER CHECK (ride_rating BETWEEN 1 AND 5),
     ride_comment    TEXT CHECK (ride_comment IS NULL OR length(ride_comment) <= 1000),
-    feedback_tags   TEXT
+    feedback_tags   TEXT,
+    trip_started_at  TEXT,   -- driver pressed Start ride (passenger is in the car)
+    trip_finished_at TEXT,   -- driver pressed Finish ride
+    CHECK (trip_finished_at IS NULL OR trip_started_at IS NULL OR trip_finished_at >= trip_started_at)
 );
 
 CREATE TABLE IF NOT EXISTS payments (

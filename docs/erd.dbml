@@ -25,6 +25,7 @@ Table cars {
   plate_number text [not null, unique]
   model text [not null]
   color text
+  car_class text [not null, default: 'economy', note: 'economy / comfort / minivan / business (migrations 011, 012)']
 }
 
 Table rides {
@@ -35,12 +36,14 @@ Table rides {
   pickup_address text [not null]
   dropoff_address text [not null]
   start_time text [not null]
-  status text [not null, default: 'requested', note: 'requested / completed / cancelled']
+  status text [not null, default: 'requested', note: 'requested / in_progress / completed / cancelled']
   price integer [not null, note: 'KZT, CHECK price > 0']
   ride_rating integer [note: 'CHECK 1 to 5, empty until rated']
   ride_comment text [note: 'up to 1000 characters']
   feedback_tags text [note: 'ready-made feedback options']
   rated_at text [note: 'when the rating was given (editable for 1 hour)']
+  trip_started_at text [note: 'driver pressed Start ride']
+  trip_finished_at text [note: 'driver pressed Finish, CHECK >= trip_started_at']
 }
 
 Table payments {

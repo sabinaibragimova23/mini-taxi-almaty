@@ -172,6 +172,7 @@ table.data tr.flash td { animation: flash 1.6s ease; }
 table.mono td { font-family: var(--mono); font-size: 12.5px; }
 .badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; font-family: var(--body); }
 .badge.requested { background: var(--cream); color: var(--orange); }
+.badge.in_progress { background: var(--blue-soft); color: var(--navy); }
 .badge.completed, .badge.paid { background: #e3f3ea; color: var(--ok); }
 .badge.cancelled, .badge.failed { background: #fbe9e7; color: var(--bad); }
 .badge.cash, .badge.card { background: var(--blue-soft); color: var(--navy); }
@@ -1000,3 +1001,52 @@ table.matrix code { font-family: var(--mono); color: var(--navy); font-weight: 6
   background: var(--card); color: var(--ink); }
 [data-theme="dark"] .leaflet-control-attribution { background: rgba(14,21,34,.8); color: var(--muted); }
 [data-theme="dark"] .leaflet-control-attribution a { color: var(--navy); }
+
+/* Ride steps for the driver and trip banner for the passenger (Student 2) */
+.ride-steps { list-style: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0 4px; padding: 0; }
+.ride-steps li { border-top: 3px solid var(--line, #d8dde6); padding-top: 6px; font-size: 13px; display: flex; flex-direction: column; gap: 2px; }
+.ride-steps li span { color: var(--muted, #6b7280); font-size: 12px; }
+.ride-steps li.done { border-color: var(--ok, #2e7d32); }
+.ride-steps li.now { border-color: var(--orange, #e8710a); }
+.step-hint { font-size: 12px; align-self: center; }
+.trip-now { display: flex; justify-content: space-between; align-items: center; gap: 16px; border-left: 4px solid var(--navy, #1d3d63); }
+.trip-side { text-align: right; min-width: 230px; }
+@media (max-width: 640px) { .trip-now { flex-direction: column; align-items: flex-start; } .trip-side { text-align: left; min-width: 0; } }
+[data-theme="dark"] .badge.in_progress { background: #1d2d44; color: #b9d0f0; }
+
+@media (max-width: 520px) {
+  /* active ride card: stack the two columns so nothing goes past the screen edge */
+  .card.confirm { flex-direction: column !important; align-items: flex-start !important; gap: 10px; }
+  .card.confirm > div { min-width: 0 !important; width: 100%; text-align: left !important; }
+}
+
+/* Car classes: Economy / Comfort / Minivan (Student 2) */
+.class-pick { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 14px 0 4px; }
+.class-pick:empty { display: none; }
+.class-card { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 10px 9px; border-radius: 12px;
+  border: 1.5px solid var(--line); background: var(--card); color: var(--ink); font: inherit; text-align: left; cursor: pointer;
+  transition: border-color .15s, background .15s; min-width: 0; }
+.class-card:hover { border-color: var(--blue); }
+.class-card:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+.class-card.on { border-color: var(--orange); background: var(--cream); }
+.class-card[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+.class-ico { width: 44px; height: 22px; color: var(--navy); }
+.class-ico svg { width: 100%; height: 100%; display: block; }
+.class-card.on .class-ico { color: var(--orange); }
+.class-card b { font-size: 14px; }
+.class-price { font-weight: 700; font-size: 15px; color: var(--navy); }
+.class-note { font-size: 11px; color: var(--muted); line-height: 1.3; }
+.class-tag { display: inline-block; padding: 1px 7px; border-radius: 6px; font-size: 11px; font-weight: 700; vertical-align: middle;
+  background: var(--blue-soft); color: var(--navy); }
+.class-tag.comfort { background: #efe6fb; color: #5b3a8c; }
+.class-tag.minivan { background: #e3f3ea; color: #24704a; }
+.class-tag.business { background: #1f2a3c; color: #f3d48b; }
+[data-theme="dark"] .class-card { background: transparent; color: inherit; }
+[data-theme="dark"] .class-card.on { background: rgba(232,113,10,.14); }
+[data-theme="dark"] .class-ico, [data-theme="dark"] .class-price { color: #b9d0f0; }
+[data-theme="dark"] .class-card.on .class-ico { color: var(--orange); }
+[data-theme="dark"] .class-tag { background: #1d2d44; color: #b9d0f0; }
+[data-theme="dark"] .class-tag.comfort { background: #2d2340; color: #d4c1f2; }
+[data-theme="dark"] .class-tag.minivan { background: #17352a; color: #a6dcc0; }
+[data-theme="dark"] .class-tag.business { background: #3a3321; color: #f3d48b; }
+

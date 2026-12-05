@@ -27,7 +27,7 @@ Live site: https://mini-taxi-almaty.onrender.com
 | # | Student ID | Full name | GitHub username | Contribution |
 |---|---|---|---|---|
 | 1 | 24B031835 | Kelgenbayeva Sandugash | sleepiingatlast | ride cancellation and cancellation penalty, ride tips |
-| 2 | 24B031809 | Sabina Ibragimova | sabinaibragimova23 | project base and 5 main tables, password and rating columns, ERD, driver shifts, fare rules and price popup, saved places, footer |
+| 2 | 24B031809 | Sabina Ibragimova | sabinaibragimova23 | project base and 5 main tables, password and rating columns, ERD, driver shifts, fare rules and price popup, saved places, footer, Start/Finish ride, car classes |
 | 3 | 24B031589 | Nazerke Abdykhalyk | errkoon | ride rating with stars, comments, ready feedback options, tips and driver earnings dashboard |
 | 4 | 24B031984 | Alinur Sagynbek | Asagynbek0 | login with password and hashing, deploy on Render, map home page, traffic and weather in prices, road routes, dark theme, Almaty time |
 | 5 | 24B031592 | Alina Ten | linnnn21 | booking tests, QA tests, ride history and security tests, review editing within one hour |
@@ -36,7 +36,7 @@ Live site: https://mini-taxi-almaty.onrender.com
 
 10 tables: PASSENGERS, DRIVERS, CARS, RIDES, PAYMENTS (the 5 main ones), RIDE_TIPS, DRIVER_SHIFTS,
 FARE_RULES, CONDITIONS, SAVED_PLACES. All tables are in `schema.sql`. Changes to an existing `taxi.db` are in `migrations/`
-(001 to 009) and are applied automatically when the app starts. `docs/constraints_demo.sql` has 17 checks
+(001 to 012) and are applied automatically when the app starts. `docs/constraints_demo.sql` has 21 checks
 that show the constraints working (run them in DB Browser for SQLite).
 
 ## Tests
@@ -46,7 +46,7 @@ pip install pytest
 python -m pytest
 ```
 
-112 tests in `test_*.py` (booking, login and roles, ratings, cancellation, shifts, prices, saved places,
+133 tests in `test_*.py` (booking, login and roles, ratings, cancellation, start and finish of a ride, car classes, shifts, prices, saved places,
 traffic and weather, routes, security). All of them pass.
 
 ## AI usage
@@ -80,13 +80,13 @@ role or someone else's ride gets a 403.
 | Role | Login | Screens |
 |---|---|---|
 | Passenger | email or phone + password, or "Create an account" | book a taxi on the map, current ride (driver, car, plate), cancel, trip history, pay again if the card failed |
-| Driver | email or phone + password | own profile and cars, the assigned ride with the passenger's phone, complete with cash or card, own earnings by month |
+| Driver | email or phone + password | own profile and cars, the assigned ride with the passenger's phone, Start ride when the passenger is in the car, Finish with cash or card, own earnings by month |
 | Admin | admin password (set it with the `ADMIN_PASSWORD` environment variable) | all rides, the 5 tables, reports, access table for Section 9 |
 
 To try the demo, click one of the demo account buttons on the login screen: it logs in without typing anything.
 
 To show it in the presentation, log in as a passenger in one tab and book a ride. Then log in as
-the assigned driver in another tab and complete it. Each tab keeps its own login, and the
+the assigned driver in another tab, press Start ride and then Finish. Each tab keeps its own login, and the
 passenger's tab picks up the change within about 5 seconds.
 
 Passengers and drivers log in with email (or phone) + password. Passwords are stored only as hashes
@@ -108,7 +108,7 @@ An existing `taxi.db` is upgraded automatically on start (see `migrations/`).
 | POST | /api/login, /api/signup | everyone | log in / passenger sign-up → token |
 | GET | /api/me | any role | current user |
 | GET | /api/my/rides | passenger | own rides |
-| POST | /api/rides | passenger | book `{pickup, dropoff}` |
+| POST | /api/rides | passenger | book `{pickup, dropoff, car_class}` (economy by default) |
 | GET | /api/rides/:id/route | passenger / driver (own), admin | road route: driver → pickup and pickup → drop-off (points, km, minutes) |
 | POST | /api/rides/:id/cancel | passenger (own), admin | cancel an active ride |
 | GET | /api/driver/rides, /api/driver/earnings | driver | own rides, own earnings |
@@ -121,7 +121,9 @@ An existing `taxi.db` is upgraded automatically on start (see `migrations/`).
 | POST | /api/conditions | admin | set `{traffic, accident_district, weather_mode}` |
 | GET / POST | /api/fare_rules, /api/fare_rules/:key | admin | all prices / change a price or switch it on/off |
 | GET | /api/driver_shifts, /api/reports/driver-hours | admin | all shifts, hours online per driver (7 days) |
-| POST | /api/rides/:id/complete | driver (own) | complete + payment `{method}` in one transaction |
+| POST | /api/quote | passenger / driver / admin | price of a route `{pickup, dropoff, car_class}` with the price in every class |
+| POST | /api/rides/:id/start | driver (own) | passenger is in the car: `requested` → `in_progress`, saves `trip_started_at` |
+| POST | /api/rides/:id/complete | driver (own) | finish a ride in progress + payment `{method}` in one transaction, saves `trip_finished_at` |
 | POST | /api/rides/:id/pay | passenger / driver (own) | pay again by card / record cash |
 | GET/POST | /api/passengers, /api/drivers, /api/cars | admin | list / add |
 | GET | /api/rides, /api/payments, /api/stats | admin | all rides, payments, numbers |
@@ -162,6 +164,44 @@ The map on the home page and on the booking page shows the weather, the traffic 
 The passenger sees every line of the price before booking. A booked ride keeps its price in `rides.price`,
 so a later price change does not touch it.
 
+## Ride status: Start and Finish (migration 010)
+
+A ride goes through these steps:
+
+| Status | What happens | Who changes it |
+|---|---|---|
+| `requested` | the ride is booked, the driver goes to the passenger | passenger books |
+| `in_progress` | the passenger is in the car, `trip_started_at` is saved | driver presses **Start ride** |
+| `completed` | the ride is paid (cash or card), `trip_finished_at` is saved | driver presses **Finish** |
+| `cancelled` | the ride is cancelled | passenger (only before the start) or admin |
+
+SQLite can't change a CHECK with `ALTER TABLE`, so migration 010 rebuilds the RIDES table once and copies
+all rows (`migrate_ride_status` in `app.py`, the same steps in `migrations/010_add_ride_in_progress.sql`).
+A CHECK makes sure a trip can't finish before it started. Query 13 in `queries.sql` shows how long trips
+really take per driver. Tests: `test_ride_status.py`.
+
+## Car classes: Economy, Comfort, Minivan, Business (migrations 011, 012)
+
+| Class | Price | Cars in the demo |
+|---|---|---|
+| Economy | the main fare | Elantra, Cobalt, Corolla, Onix |
+| Comfort | x1.3 | Camry 70, Sonata, K5 |
+| Minivan | x1.6, up to 6 people | Hyundai Staria (driver 2's second car) |
+| Business | x2, only drivers with rating 4.8+ | Lexus ES 250 (driver 4's second car) |
+
+- The class is a column of CARS (`car_class`, CHECK economy / comfort / minivan / business). A ride gets its class
+  through `car_id`, so it is not stored twice.
+- The class prices are two rows in FARE_RULES (`class_comfort`, `class_minivan`, `class_business`). The admin can change them
+  in the Prices tab, but can't switch them off.
+- The class multiplies the whole price, the minimum fare too, after the extra charges. It is not an
+  extra charge, so it is not part of the x2 limit.
+- Business rides go only to drivers with rating 4.8 or more. Migration 012 adds `business` to the CHECK
+  (SQLite can't change a CHECK, so CARS is rebuilt once if it was made with three classes).
+- When booking, the passenger sees four cards with the price of the same route in every class and how
+  many free cars of that class are online. The ride goes to the best online driver who has a free car of
+  that class. If there is none, booking is refused with a clear message.
+- Queries 14 and 15 in `queries.sql`, checks 20 and 21 in `docs/constraints_demo.sql`, tests in `test_car_class.py`.
+
 ## Road routes and dark theme
 
 When a ride is active, the **driver** (Orders page) and the **passenger** (Book page) see the same map with two road routes:
@@ -178,12 +218,14 @@ site follows the system setting. Colors are CSS variables, dark values are in `[
 
 ## Business rules
 
-- A driver has only one active ride at a time (status = requested).
+- Ride status: `requested` (driver goes to the passenger) → `in_progress` (driver pressed Start ride) → `completed`, or `cancelled`. A ride is active while it is `requested` or `in_progress` (migration 010).
+- A driver has only one active ride at a time.
 - A passenger has only one active ride at a time.
 - A passenger can save up to 10 places; two places with the same name are refused by the database (UNIQUE, case-insensitive).
 - Travel time depends on traffic, an accident on the route and the weather (moderate traffic ~21 km/h, heavy ~16 km/h, free roads ~28 km/h).
 - Only drivers who are online (an open shift in DRIVER_SHIFTS) get new orders. A driver cannot go offline during a ride.
 - If all drivers are busy, the ride is not created (error 409).
-- Only an active ride can be completed or cancelled.
+- A ride can be finished only after it was started. The passenger can cancel only before the start; after that only the admin can cancel it.
+- Only an active ride can be finished or cancelled.
 - You can't create a car for a driver that doesn't exist (FK), or a ride for a passenger that doesn't exist.
 - Phone: +7 7XX XXX XX XX, plate: 123 ABC 02.
