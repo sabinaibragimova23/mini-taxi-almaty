@@ -1710,7 +1710,12 @@ async function loadTable(flashId) {
   $$("#tableTabs button").forEach(b => b.classList.toggle("active", b.dataset.t === t));
   renderErd();
   const data = await api("/api/" + (t === "conditions" ? "conditions/rows" : t) + (t === "rides" ? "?limit=300" : ""));
-  const head = m.cols.map(c => `<th>${c}${c === m.pk ? '<span class="k pk">PK</span>' : ""}${m.fk[c] ? '<span class="k fk">FK</span>' : ""}</th>`).join("");
+  const crud = CRUD_TABLES.includes(t);
+  state.tableRows = data;
+  const head = m.cols.map(c => `<th>${c}${c === m.pk ? '<span class="k pk">PK</span>' : ""}${m.fk[c] ? '<span class="k fk">FK</span>' : ""}</th>`).join("")
+    + (crud ? '<th class="act-col">actions</th>' : "");
+  const actions = r => crud ? `<td class="act-col"><button type="button" class="btn ghost small" data-edit="${r[m.pk]}">Edit</button>
+    <button type="button" class="btn danger small" data-del="${r[m.pk]}">Delete</button></td>` : "";
   const body = data.map(r => `<tr${String(r[m.pk]) === String(flashId) ? ' class="flash"' : ""}>${m.cols.map(c => {
     const v = r[c];
     if (["status", "payment_status", "method"].includes(c)) return `<td><span class="badge ${v}">${esc(v)}</span></td>`;
@@ -1718,12 +1723,38 @@ async function loadTable(flashId) {
     if (c === "rating") return `<td><span class="stars">★</span> ${Number(v).toFixed(1)}</td>`;
     if (c === "price" || c === "amount") return `<td>${Number(v).toLocaleString("en-US")}</td>`;
     return `<td>${v == null ? '<span class="muted">NULL</span>' : esc(v)}</td>`;
-  }).join("")}</tr>`).join("");
+  }).join("")}${actions(r)}</tr>`).join("");
   $("#dbTable").innerHTML = `<thead><tr>${head}</tr></thead><tbody>${body}</tbody>`;
   await renderSide(t, data.length);
 }
 
-async function renderSide(t, count) {
+/* Admin CRUD (Student 2): Edit fills the form on the right, Delete asks once more on the same button */
+const CRUD_TABLES = ["passengers", "drivers", "cars"];
+$("#dbTable").addEventListener("click", async e => {
+  const t = state.table, m = TABLES[t];
+  const ed = e.target.closest("[data-edit]"), del = e.target.closest("[data-del]");
+  if (ed) {
+    const row = state.tableRows.find(r => String(r[m.pk]) === ed.dataset.edit);
+    await renderSide(t, state.tableRows.length, row);
+    $("#dbSide").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+  if (del) {
+    if (!del.classList.contains("sure")) {          // first click: ask, second click: delete
+      $$("#dbTable .sure").forEach(b => { b.classList.remove("sure"); b.textContent = "Delete"; });
+      del.classList.add("sure");
+      del.textContent = "Sure?";
+      setTimeout(() => { if (del.isConnected) { del.classList.remove("sure"); del.textContent = "Delete"; } }, 4000);
+      return;
+    }
+    try {
+      await api(`/api/${t}/${del.dataset.del}`, { method: "DELETE" });
+      toast(`Deleted: ${m.pk} = ${del.dataset.del}`);
+      loadTable();
+    } catch (err) { toast(err.message, true); del.classList.remove("sure"); del.textContent = "Delete"; }
+  }
+});
+
+async function renderSide(t, count, editRow) {
   const m = TABLES[t];
   let form = "";
   if (t === "passengers") form = passengerFields();
@@ -1743,19 +1774,41 @@ async function renderSide(t, count) {
       <label class="field"><span>car_class</span><select name="car_class"><option value="economy">economy</option><option value="comfort">comfort</option><option value="minivan">minivan</option><option value="business">business</option></select></label>`;
   }
   const fks = Object.entries(m.fk);
+  const editing = editRow && form;
+  const formTitle = editing ? `Edit ${m.pk} = ${editRow[m.pk]}` : "Add a record";
+  const formBtn = editing ? `<button class="btn primary">Save changes</button> <button type="button" class="btn ghost" id="cancelEdit">Cancel</button>`
+                          : `<button class="btn primary">Add to ${t.toUpperCase()}</button>`;
   $("#dbSide").innerHTML = `
     <h3 style="font-family:var(--mono)">${t.toUpperCase()}</h3>
     <div class="muted">${count} records · PK: <b>${m.pk}</b></div>
     <div class="why">${m.why}</div>
     ${fks.length ? `<strong style="font-size:13px">Foreign keys</strong><ul class="fk-list">${fks.map(([c, to]) => `<li>${c} → ${to}</li>`).join("")}</ul>` : ""}
-    ${form ? `<form id="addForm"><strong style="display:block;margin-top:14px;font-size:13px">Add a record</strong>${form}<button class="btn primary">Add to ${t.toUpperCase()}</button></form>`
+    ${form ? `<form id="addForm" class="${editing ? "editing" : ""}"><strong style="display:block;margin-top:14px;font-size:13px">${formTitle}</strong>${form}${formBtn}</form>`
       : `<p class="muted" style="font-size:13px">${{rides: "Records are created when a passenger books a ride.", conditions: "The admin changes these in the Prices tab. Weather can also come from the internet.", fare_rules: "The admin changes prices in the Prices tab.", driver_shifts: "A shift starts when a driver presses Go online.", saved_places: "Passengers add these on the Book page.", ride_tips: "A passenger adds a tip after a completed ride."}[t] || "Records are created when a driver completes a ride."}</p>`}`;
+  if (editing) {                                     // fill the form with the record; password may stay empty
+    const f = $("#addForm");
+    for (const el of f.elements) {
+      if (!el.name) continue;
+      if (el.name === "password") {
+        el.required = false; el.value = "";
+        el.closest(".field").querySelector("span").textContent = "new password (empty = keep the old one)";
+      } else if (editRow[el.name] != null) el.value = editRow[el.name];
+    }
+    $("#cancelEdit").onclick = () => renderSide(t, count);
+  }
   $("#addForm")?.addEventListener("submit", async e => {
     e.preventDefault();
     try {
-      const r = await api("/api/" + t, { method: "POST", body: Object.fromEntries(new FormData(e.target)) });
-      toast(`Added: ${m.pk} = ${r[m.pk]}`);
-      loadTable(r[m.pk]);
+      const data = Object.fromEntries(new FormData(e.target));
+      if (editing) {
+        await api(`/api/${t}/${editRow[m.pk]}`, { method: "PUT", body: data });
+        toast(`Saved: ${m.pk} = ${editRow[m.pk]}`);
+        loadTable(editRow[m.pk]);
+      } else {
+        const r = await api("/api/" + t, { method: "POST", body: data });
+        toast(`Added: ${m.pk} = ${r[m.pk]}`);
+        loadTable(r[m.pk]);
+      }
     } catch (err) { toast(err.message, true); }
   });
 }
@@ -1802,9 +1855,9 @@ $("#monthSelect").addEventListener("change", loadReports);
 
 /* =========================== ADMIN: ACCESS & ROLES =========================== */
 const MATRIX = [
-  ["PASSENGERS", "Own profile; signs up (create)", "Name + phone of the current passenger only", "Read all, add"],
-  ["DRIVERS", "Name, phone, rating of own assigned driver", "Own profile", "Read all, add"],
-  ["CARS", "Model, color, plate of own assigned car", "Own cars", "Read all, add"],
+  ["PASSENGERS", "Own profile; signs up (create)", "Name + phone of the current passenger only", "Full CRUD: add, read, edit, delete (not if rides point to it)"],
+  ["DRIVERS", "Name, phone, rating of own assigned driver", "Own profile", "Full CRUD: add, read, edit, delete (not if rides point to it)"],
+  ["CARS", "Model, color, plate of own assigned car", "Own cars", "Full CRUD: add, read, edit, delete (not if rides point to it)"],
   ["RIDES", "Own rides: create, cancel before the trip starts", "Own assigned rides: start and finish", "Read all, cancel"],
   ["SAVED_PLACES", "Own places: add, delete, see price and time", "No access", "Read all"],
   ["FARE_RULES", "Read active prices", "Read active prices", "Read all, change prices, switch extras on/off"],

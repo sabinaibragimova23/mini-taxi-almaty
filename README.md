@@ -16,7 +16,7 @@ Live site: https://mini-taxi-almaty.onrender.com
 
 | Diagram | File |
 |---|---|
-| Use-case diagram (3 actors, 12 use cases) | [docs/use_case_diagram.png](docs/use_case_diagram.png) · source [docs/use_case.puml](docs/use_case.puml) |
+| Use-case diagram (3 actors, 12 use cases) | [docs/use-case diagram.pdf](docs/use-case%20diagram.pdf) · source [docs/use_case.puml](docs/use_case.puml) |
 | ER diagram (10 tables with PK and FK) | [docs/erd.png](docs/erd.png) · source [docs/erd.dbml](docs/erd.dbml) |
 | Architecture (frontend, backend, database) | [docs/architecture.png](docs/architecture.png) · source [docs/architecture.mmd](docs/architecture.mmd) |
 
@@ -46,7 +46,7 @@ pip install pytest
 python -m pytest
 ```
 
-133 tests in `test_*.py` (booking, login and roles, ratings, cancellation, start and finish of a ride, car classes, shifts, prices, saved places,
+142 tests in `test_*.py` (booking, login and roles, ratings, cancellation, start and finish of a ride, car classes, admin CRUD, shifts, prices, saved places,
 traffic and weather, routes, security). All of them pass.
 
 ## AI usage
@@ -122,6 +122,8 @@ An existing `taxi.db` is upgraded automatically on start (see `migrations/`).
 | GET / POST | /api/fare_rules, /api/fare_rules/:key | admin | all prices / change a price or switch it on/off |
 | GET | /api/driver_shifts, /api/reports/driver-hours | admin | all shifts, hours online per driver (7 days) |
 | POST | /api/quote | passenger / driver / admin | price of a route `{pickup, dropoff, car_class}` with the price in every class |
+| PUT | /api/passengers/:id, /api/drivers/:id, /api/cars/:id | admin | edit a record |
+| DELETE | /api/passengers/:id, /api/drivers/:id, /api/cars/:id | admin | delete a record (409 if other records point to it) |
 | POST | /api/rides/:id/start | driver (own) | passenger is in the car: `requested` → `in_progress`, saves `trip_started_at` |
 | POST | /api/rides/:id/complete | driver (own) | finish a ride in progress + payment `{method}` in one transaction, saves `trip_finished_at` |
 | POST | /api/rides/:id/pay | passenger / driver (own) | pay again by card / record cash |
@@ -179,6 +181,18 @@ SQLite can't change a CHECK with `ALTER TABLE`, so migration 010 rebuilds the RI
 all rows (`migrate_ride_status` in `app.py`, the same steps in `migrations/010_add_ride_in_progress.sql`).
 A CHECK makes sure a trip can't finish before it started. Query 13 in `queries.sql` shows how long trips
 really take per driver. Tests: `test_ride_status.py`.
+
+## Admin panel: CRUD
+
+In the Database tab the admin can **add, read, edit and delete** passengers, drivers and cars
+(Edit fills the form on the right, Delete asks "Sure?" on the same button). Only the admin can do it.
+
+- A record that other tables still point to can't be deleted: a passenger or a car with rides, a driver
+  with cars, rides or shifts. The admin sees what is linked, and the FOREIGN KEY refuses it anyway,
+  so the ride history stays correct. Delete the car first, then the driver.
+- Deleting a passenger also deletes their saved places (`ON DELETE CASCADE`).
+- An empty password in the edit form keeps the old one; a new one is saved as a hash.
+- Tests: `test_admin_crud.py`.
 
 ## Car classes: Economy, Comfort, Minivan, Business (migrations 011, 012)
 

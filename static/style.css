@@ -1050,3 +1050,9 @@ table.matrix code { font-family: var(--mono); color: var(--navy); font-weight: 6
 [data-theme="dark"] .class-tag.minivan { background: #17352a; color: #a6dcc0; }
 [data-theme="dark"] .class-tag.business { background: #3a3321; color: #f3d48b; }
 
+
+/* Admin CRUD: Edit / Delete (Student 2) */
+table.data .act-col { white-space: nowrap; text-align: right; }
+table.data td.act-col .btn { padding: 4px 10px; font-size: 12px; }
+table.data td.act-col .btn.sure { background: var(--bad); color: #fff; }
+#addForm.editing { border-left: 3px solid var(--orange); padding-left: 12px; margin-left: -15px; }

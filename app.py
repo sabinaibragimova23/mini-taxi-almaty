@@ -1695,6 +1695,157 @@ def add_car():
     return jsonify({"car_id": cur.lastrowid}), 201
 
 
+# ---------- Admin CRUD: Update and Delete (Student 2) ----------
+# Create is the POST endpoints above, Read is the GET lists. Here are Update (PUT) and Delete (DELETE).
+# A record that other tables still point to can't be deleted: the API says what is linked to it,
+# and the FOREIGN KEY in the database refuses it anyway (PRAGMA foreign_keys = ON).
+
+def linked_counts(db, checks, record_id):
+    """[(label, count)] for the tables that still point to this record."""
+    out = []
+    for label, sql in checks:
+        n = db.execute(sql, (record_id,)).fetchone()[0]
+        if n:
+            out.append(f"{n} {label}")
+    return out
+
+
+def delete_record(table, pk, record_id, checks, name):
+    db = get_db()
+    if not db.execute(f"SELECT 1 FROM {table} WHERE {pk}=?", (record_id,)).fetchone():
+        return bad(f"{name} #{record_id} not found", 404)
+    linked = linked_counts(db, checks, record_id)
+    if linked:
+        return bad(f"Can't delete {name.lower()} #{record_id}: still linked to " + ", ".join(linked)
+                   + ". The foreign key keeps the history safe.", 409)
+    try:
+        db.execute(f"DELETE FROM {table} WHERE {pk}=?", (record_id,))
+        db.commit()
+    except sqlite3.IntegrityError:
+        db.rollback()
+        return bad(f"Can't delete {name.lower()} #{record_id}: other records still point to it (FOREIGN KEY)", 409)
+    return jsonify({"deleted": True, pk: record_id})
+
+
+@app.put("/api/passengers/<int:passenger_id>")
+@require("admin")
+def update_passenger(passenger_id):
+    b = body()
+    if not b.get("password"):
+        b["password"] = "x" * MIN_PASSWORD_LEN          # empty password = keep the old one
+        keep_password = True
+    else:
+        keep_password = False
+    err = validate_passenger(b)
+    if err:
+        return err
+    db = get_db()
+    if not db.execute("SELECT 1 FROM passengers WHERE passenger_id=?", (passenger_id,)).fetchone():
+        return bad(f"Passenger #{passenger_id} not found", 404)
+    try:
+        db.execute("UPDATE passengers SET full_name=?, phone=?, email=? WHERE passenger_id=?",
+                   (b["full_name"].strip(), b["phone"].strip(), b["email"].strip(), passenger_id))
+        if not keep_password:
+            db.execute("UPDATE passengers SET password_hash=? WHERE passenger_id=?",
+                       (generate_password_hash(b["password"]), passenger_id))
+        db.commit()
+    except sqlite3.IntegrityError:
+        db.rollback()
+        return bad("Another passenger already has this phone or email", 409)
+    return jsonify({"passenger_id": passenger_id, "updated": True})
+
+
+@app.delete("/api/passengers/<int:passenger_id>")
+@require("admin")
+def delete_passenger(passenger_id):
+    # saved places go with the passenger (ON DELETE CASCADE); rides must stay
+    return delete_record("passengers", "passenger_id", passenger_id,
+                         [("rides", "SELECT COUNT(*) FROM rides WHERE passenger_id=?")], "Passenger")
+
+
+@app.put("/api/drivers/<int:driver_id>")
+@require("admin")
+def update_driver(driver_id):
+    b = body()
+    name, phone, lic = (b.get("full_name") or "").strip(), (b.get("phone") or "").strip(), (b.get("license_number") or "").strip().upper()
+    email = (b.get("email") or "").strip()
+    try:
+        rating = float(b.get("rating") or 5)
+    except ValueError:
+        return bad("Rating must be a number from 1 to 5")
+    if len(name) < 2:
+        return bad("Enter the driver's name")
+    if not PHONE_RE.match(phone):
+        return bad("Phone format: +7 7XX XXX XX XX")
+    if not email or "@" not in email:
+        return bad("Enter a valid email")
+    if len(lic) < 5:
+        return bad("Enter the driving license number")
+    if not 1 <= rating <= 5:
+        return bad("Rating must be a number from 1 to 5")
+    password = b.get("password") or ""
+    if password and len(password) < MIN_PASSWORD_LEN:
+        return bad(f"Password must be at least {MIN_PASSWORD_LEN} characters")
+    db = get_db()
+    if not db.execute("SELECT 1 FROM drivers WHERE driver_id=?", (driver_id,)).fetchone():
+        return bad(f"Driver #{driver_id} not found", 404)
+    try:
+        db.execute("UPDATE drivers SET full_name=?, phone=?, email=?, license_number=?, rating=? WHERE driver_id=?",
+                   (name, phone, email, lic, rating, driver_id))
+        if password:
+            db.execute("UPDATE drivers SET password_hash=? WHERE driver_id=?", (generate_password_hash(password), driver_id))
+        db.commit()
+    except sqlite3.IntegrityError:
+        db.rollback()
+        return bad("Another driver already has this phone, email or license", 409)
+    return jsonify({"driver_id": driver_id, "updated": True})
+
+
+@app.delete("/api/drivers/<int:driver_id>")
+@require("admin")
+def delete_driver(driver_id):
+    return delete_record("drivers", "driver_id", driver_id, [
+        ("rides", "SELECT COUNT(*) FROM rides WHERE driver_id=?"),
+        ("cars", "SELECT COUNT(*) FROM cars WHERE driver_id=?"),
+        ("shifts", "SELECT COUNT(*) FROM driver_shifts WHERE driver_id=?"),
+    ], "Driver")
+
+
+@app.put("/api/cars/<int:car_id>")
+@require("admin")
+def update_car(car_id):
+    b = body()
+    plate = re.sub(r"\s+", " ", (b.get("plate_number") or "").strip().upper())
+    model, color = (b.get("model") or "").strip(), (b.get("color") or "").strip()
+    car_class = b.get("car_class") or "economy"
+    if not PLATE_RE.match(plate):
+        return bad("Plate format: 123 ABC 02")
+    if len(model) < 2:
+        return bad("Enter the car model")
+    if car_class not in CAR_CLASSES:
+        return bad("Car class must be economy, comfort, minivan or business")
+    db = get_db()
+    if not db.execute("SELECT 1 FROM cars WHERE car_id=?", (car_id,)).fetchone():
+        return bad(f"Car #{car_id} not found", 404)
+    try:
+        db.execute("UPDATE cars SET driver_id=?, plate_number=?, model=?, color=?, car_class=? WHERE car_id=?",
+                   (b.get("driver_id"), plate, model, color or None, car_class, car_id))
+        db.commit()
+    except sqlite3.IntegrityError as e:
+        db.rollback()
+        if "FOREIGN KEY" in str(e) or "NOT NULL" in str(e):
+            return bad("This driver does not exist (driver_id → DRIVERS)", 422)
+        return bad("Another car already has this plate", 409)
+    return jsonify({"car_id": car_id, "updated": True})
+
+
+@app.delete("/api/cars/<int:car_id>")
+@require("admin")
+def delete_car(car_id):
+    return delete_record("cars", "car_id", car_id,
+                         [("rides", "SELECT COUNT(*) FROM rides WHERE car_id=?")], "Car")
+
+
 @app.get("/api/rides")
 @require("admin")
 def list_rides():
