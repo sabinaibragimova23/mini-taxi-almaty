@@ -114,3 +114,17 @@ FROM cars c
 WHERE EXISTS (SELECT 1 FROM driver_shifts s WHERE s.driver_id = c.driver_id AND s.ended_at IS NULL)
   AND NOT EXISTS (SELECT 1 FROM rides r WHERE r.driver_id = c.driver_id AND r.status IN ('requested','in_progress'))
 GROUP BY c.car_class;
+
+-- 16) Scheduled rides that a driver will get soon (in the next 2 hours), with the passenger
+SELECT s.schedule_id, p.full_name AS passenger, s.pickup_at, s.pickup_address, s.dropoff_address,
+       s.car_class, s.price
+FROM scheduled_rides s JOIN passengers p ON p.passenger_id = s.passenger_id
+WHERE s.status = 'waiting'
+  AND s.pickup_at <= strftime('%Y-%m-%d %H:%M', 'now', '+5 hours', '+2 hours')   -- Almaty is UTC+5
+ORDER BY s.pickup_at;
+
+-- 17) How scheduled rides ended: how many got a driver, were cancelled or missed
+SELECT status, COUNT(*) AS schedules, SUM(price) AS total_kzt
+FROM scheduled_rides
+GROUP BY status
+ORDER BY schedules DESC;

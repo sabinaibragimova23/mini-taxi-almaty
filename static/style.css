@@ -1059,6 +1059,8 @@ table.data td.act-col .btn.sure { background: var(--bad); color: #fff; }
 
 /* Language selector */
 .language-select {
+  width: auto;          /* the global "select { width: 100% }" stretched it across the header */
+  flex: 0 0 auto;
   min-width: 65px;
   padding: 9px 10px;
   border: 1px solid var(--line);
@@ -1089,4 +1091,81 @@ table.data td.act-col .btn.sure { background: var(--bad); color: #fff; }
     padding: 8px 6px;
     font-size: 12px;
   }
+}
+/* Scheduled rides + fare forecast (Student 2) */
+.when-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+.when-pick { display: inline-flex; background: var(--blue-soft); border-radius: 12px; padding: 3px; }
+.when-pick button { border: 0; background: transparent; color: var(--navy); font: inherit; font-weight: 700; font-size: 14px;
+  padding: 8px 18px; border-radius: 9px; cursor: pointer; }
+.when-pick button.on { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px rgba(23,35,58,.15); }
+.when-pick button:focus-visible, .fc-days button:focus-visible, .fc-bar:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+.when-input { flex: 1; min-width: 190px; padding: 9px 12px; border: 1.5px solid var(--line); border-radius: 12px;
+  font: inherit; color: var(--ink); background: var(--card); }
+.when-input:focus { border-color: var(--orange); outline: none; }
+
+.fc-chip { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; border: 1.5px solid var(--line); background: var(--card);
+  color: var(--navy); font: inherit; font-size: 13px; font-weight: 700; padding: 8px 12px; border-radius: 12px; cursor: pointer; white-space: nowrap; }
+.fc-chip svg { width: 16px; height: 16px; }
+.fc-chip:hover { border-color: var(--navy); }
+.fc-chip:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+.fc-chip.save { background: #e3f3ea; border-color: #bfe3cd; color: #24704a; }
+[data-theme="dark"] .fc-chip.save { background: #17352a; border-color: #24553f; color: #a6dcc0; }
+.fc-dialog { width: min(560px, calc(100vw - 32px)); background: var(--card); color: var(--ink); position: relative; overflow: visible; }
+.fc-dialog[open] { animation: pop .18s ease; }
+.forecast { padding: 22px 22px 18px; }
+.fc-head h3 { margin: 0; font-size: 17px; }
+.fc-dialog .fc-head { padding-right: 36px; }
+.fc-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.fc-days { display: inline-flex; gap: 4px; }
+.fc-days button { border: 1px solid var(--line); background: transparent; color: var(--muted); font: inherit; font-size: 12px;
+  font-weight: 700; padding: 4px 10px; border-radius: 8px; cursor: pointer; }
+.fc-days button.on { border-color: var(--navy); color: var(--navy); }
+.fc-tip { font-size: 13px; margin: 8px 0 10px; color: var(--ink); line-height: 1.45; }
+.fc-chart { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; align-items: end; height: 150px;
+  border-bottom: 1px solid var(--line); }
+.fc-bar { position: relative; height: 100%; border: 0; padding: 0; background: transparent; cursor: pointer; display: flex; align-items: flex-end; }
+.fc-bar::before { content: ""; display: block; width: 100%; height: var(--h); background: #a9c0e6; border-radius: 4px 4px 0 0; transition: background .15s; }
+.fc-bar.best::before { background: var(--navy); }
+.fc-bar.past { cursor: default; }
+.fc-bar.past::before { background: var(--line); }
+.fc-bar.sel::before { background: var(--orange); }
+.fc-bar.now::after { content: ""; position: absolute; left: 50%; bottom: calc(var(--h) + 4px); width: 8px; height: 8px; margin-left: -4px;
+  border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--card); }
+.fc-bar:not(.past):hover::before { background: var(--blue); }
+.fc-tt { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); white-space: nowrap; z-index: 5;
+  background: var(--ink); color: var(--card); font-size: 12px; padding: 5px 8px; border-radius: 7px; pointer-events: none;
+  opacity: 0; transition: opacity .12s; }
+.fc-bar:nth-child(-n+4) .fc-tt { left: 0; transform: none; }
+.fc-bar:nth-last-child(-n+4) .fc-tt { left: auto; right: 0; transform: none; }
+.fc-bar:hover .fc-tt, .fc-bar:focus-visible .fc-tt { opacity: 1; }
+.fc-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 4px; font-variant-numeric: tabular-nums; }
+.fc-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 12px; margin-top: 10px; }
+.fc-foot .btn { margin-left: auto; }
+.fc-key { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); }
+.fc-key i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.k-best { background: var(--navy); }
+.k-now { background: var(--orange); border-radius: 50% !important; }
+[data-theme="dark"] .fc-bar::before { background: #3b5578; }
+[data-theme="dark"] .fc-bar.best::before { background: var(--navy); }
+[data-theme="dark"] .fc-bar.past::before { background: var(--line); }
+[data-theme="dark"] .fc-bar.sel::before { background: var(--orange); }
+
+.sched-card { margin-bottom: 16px; padding: 16px 20px 8px; }
+.sched-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.sched-head h3 { margin: 0; }
+.sched-head .muted { font-size: 13px; }
+.sched-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.sched-item { display: grid; grid-template-columns: 210px 1fr auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.sched-item:not(.waiting) { opacity: .65; }
+.sched-time { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
+.sched-side { display: flex; align-items: center; gap: 10px; }
+.badge.sched-waiting { background: var(--blue-soft); color: var(--navy); }
+.badge.sched-dispatched { background: #e3f3ea; color: #24704a; }
+.badge.sched-missed, .badge.sched-cancelled { background: var(--line); color: var(--muted); }
+[data-theme="dark"] .badge.sched-dispatched { background: #17352a; color: #a6dcc0; }
+@media (max-width: 640px) {
+  .sched-item { grid-template-columns: 1fr auto; }
+  .sched-route { grid-column: 1 / -1; grid-row: 2; }
+  .fc-chart { height: 110px; }
 }

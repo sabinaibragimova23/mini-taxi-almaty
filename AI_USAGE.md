@@ -9,5 +9,5 @@ We used Claude (Anthropic) while working on MiniTaxi Almaty.
 | Explaining errors, migrations and git commands | We fixed merge conflicts ourselves and checked that an old taxi.db still works after each change. |
 | Help with wording of the reports and README | We checked that every fact and link is true and is in this repo. |
 
-How we checked AI code: we ran all pytest tests (142 pass), checked the constraints in DB Browser
+How we checked AI code: we ran all pytest tests (152 pass), checked the constraints in DB Browser
 (docs/constraints_demo.sql) and tried every feature on the site with the demo accounts.

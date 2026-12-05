@@ -114,3 +114,26 @@ CREATE TABLE IF NOT EXISTS saved_places (
     created_at   TEXT    NOT NULL,
     UNIQUE (passenger_id, label COLLATE NOCASE)        -- no two "Home" places for one passenger
 );
+
+-- Migration 013 (Student 2): rides booked for a later time.
+-- A waiting row becomes a normal ride (ride_id) 15 minutes before pickup_at.
+CREATE TABLE IF NOT EXISTS scheduled_rides (
+    schedule_id     INTEGER PRIMARY KEY AUTOINCREMENT,
+    passenger_id    INTEGER NOT NULL REFERENCES passengers(passenger_id) ON DELETE CASCADE,
+    pickup_address  TEXT    NOT NULL,
+    dropoff_address TEXT    NOT NULL CHECK (dropoff_address <> pickup_address),
+    car_class       TEXT    NOT NULL DEFAULT 'economy'
+                    CHECK (car_class IN ('economy','comfort','minivan','business')),
+    pickup_at       TEXT    NOT NULL,                 -- Almaty time, 'YYYY-MM-DD HH:MM'
+    price           INTEGER NOT NULL CHECK (price > 0),
+    status          TEXT    NOT NULL DEFAULT 'waiting'
+                    CHECK (status IN ('waiting','dispatched','cancelled','missed')),
+    ride_id         INTEGER UNIQUE REFERENCES rides(ride_id),
+    created_at      TEXT    NOT NULL,
+    CHECK (pickup_at > created_at),
+    CHECK ((status = 'dispatched') = (ride_id IS NOT NULL))   -- a ride exists exactly when it was dispatched
+);
+CREATE INDEX IF NOT EXISTS idx_scheduled_due ON scheduled_rides(status, pickup_at);
+-- one passenger can't book two rides for the same minute
+CREATE UNIQUE INDEX IF NOT EXISTS one_schedule_per_time
+    ON scheduled_rides(passenger_id, pickup_at) WHERE status = 'waiting';

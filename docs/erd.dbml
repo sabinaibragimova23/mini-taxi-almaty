@@ -55,6 +55,20 @@ Table payments {
   paid_at text [not null]
 }
 
+Table scheduled_rides {
+  schedule_id integer [pk, increment]
+  passenger_id integer [not null, ref: > passengers.passenger_id, note: 'ON DELETE CASCADE']
+  pickup_address text [not null]
+  dropoff_address text [not null, note: 'CHECK <> pickup_address']
+  car_class text [not null, default: 'economy']
+  pickup_at text [not null, note: 'Almaty time, CHECK > created_at']
+  price integer [not null, note: 'fixed at booking, CHECK > 0']
+  status text [not null, default: 'waiting', note: 'waiting / dispatched / cancelled / missed']
+  ride_id integer [unique, ref: - rides.ride_id, note: 'set when dispatched; CHECK (status = dispatched) = (ride_id IS NOT NULL)']
+  created_at text [not null]
+  Note: 'Migration 013: a ride booked for later. 15 minutes before pickup_at it becomes a normal ride.'
+}
+
 Table ride_tips {
   tip_id integer [pk, increment]
   ride_id integer [not null, unique, ref: - rides.ride_id, note: 'one tip per ride']

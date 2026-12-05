@@ -105,6 +105,7 @@
   <section class="view" id="view-book">
     <div id="activeBanner"></div>
     <div id="rideRoute"></div>
+    <div id="scheduledBox"></div>
     <div class="order-grid">
       <form class="card order-card" id="orderForm" autocomplete="off">
         <h1 id="greeting">Where to?</h1>
@@ -118,6 +119,17 @@
             <button type="button" class="swap" id="swapBtn" title="Swap" aria-label="Swap">⇅</button>
             <label class="field"><span>To</span><select id="dropoffSelect" required></select></label>
           </div>
+        </div>
+        <div class="when-row">
+          <div class="when-pick" id="whenPick" role="group" aria-label="When">
+            <button type="button" data-when="now" class="on" aria-pressed="true">Now</button>
+            <button type="button" data-when="later" aria-pressed="false">Later</button>
+          </div>
+          <input type="datetime-local" id="whenInput" class="when-input" step="300" hidden aria-label="Pickup date and time">
+          <button type="button" class="fc-chip" id="forecastBtn" hidden aria-haspopup="dialog" title="Price during the day">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 20V10M9 20V6M14 20v-8M19 20V4"/></svg>
+            <span id="forecastChipText">Best time</span>
+          </button>
         </div>
         <div class="class-pick" id="classPick" aria-label="Car class"></div>
         <div class="quote" id="quoteBox"><div class="quote-empty">Choose a route to see the price</div></div>
@@ -207,6 +219,7 @@
       <button data-t="fare_rules">FARE_RULES</button>
       <button data-t="saved_places">SAVED_PLACES</button>
       <button data-t="conditions">CONDITIONS</button>
+      <button data-t="scheduled_rides">SCHEDULED_RIDES</button>
     </div>
     <div class="db-grid">
       <div class="card table-wrap"><table class="data mono" id="dbTable"></table></div>
@@ -319,6 +332,11 @@
 <dialog id="priceDialog" class="price-dialog" aria-labelledby="priceDialogTitle">
   <button type="button" class="dialog-close" id="priceDialogClose" aria-label="Close">×</button>
   <div id="pricePanel"></div>
+</dialog>
+
+<dialog id="forecastDialog" class="fc-dialog" aria-label="Price during the day">
+  <button type="button" class="dialog-close" id="forecastDialogClose" aria-label="Close">×</button>
+  <div class="forecast" id="forecastBox"></div>
 </dialog>
 
 <dialog id="modal"><form method="dialog" id="modalForm"></form></dialog>

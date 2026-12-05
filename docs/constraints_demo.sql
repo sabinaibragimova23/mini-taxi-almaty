@@ -100,3 +100,21 @@ UPDATE cars SET car_class = 'vip' WHERE car_id = 1;
 -- 21. NOT NULL: a car must have a class
 UPDATE cars SET car_class = NULL WHERE car_id = 1;
 -- expected: NOT NULL constraint failed
+
+-- 22. CHECK: a scheduled ride can't be dispatched without a ride (and a waiting one can't have a ride)
+INSERT INTO scheduled_rides (passenger_id, pickup_address, dropoff_address, pickup_at, price, created_at, status, ride_id)
+VALUES (1, 'KBTU (59 Tole Bi St)', 'Almaty Airport', '2026-12-20 06:00', 3410, '2026-12-06 12:00', 'dispatched', NULL);
+-- expected: CHECK constraint failed
+
+-- 23. CHECK: the pickup time must be after the booking time
+INSERT INTO scheduled_rides (passenger_id, pickup_address, dropoff_address, pickup_at, price, created_at)
+VALUES (1, 'KBTU (59 Tole Bi St)', 'Almaty Airport', '2026-12-01 06:00', 3410, '2026-12-06 12:00');
+-- expected: CHECK constraint failed
+
+-- 24. UNIQUE (partial index): two waiting rides for the same passenger and the same minute
+INSERT INTO scheduled_rides (passenger_id, pickup_address, dropoff_address, pickup_at, price, created_at)
+VALUES (1, 'KBTU (59 Tole Bi St)', 'Dostyk Plaza', '2026-12-20 09:00', 1500, '2026-12-06 12:00');
+INSERT INTO scheduled_rides (passenger_id, pickup_address, dropoff_address, pickup_at, price, created_at)
+VALUES (1, 'KBTU (59 Tole Bi St)', 'Mega Park', '2026-12-20 09:00', 1500, '2026-12-06 12:00');
+-- expected: the first works, the second fails with UNIQUE constraint failed. Undo with:
+DELETE FROM scheduled_rides WHERE pickup_at = '2026-12-20 09:00';

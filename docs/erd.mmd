@@ -6,6 +6,8 @@ erDiagram
     CARS ||--o{ RIDES : "is used in"
     RIDES ||--o{ PAYMENTS : "is paid by"
     RIDES ||--o| RIDE_TIPS : "gets a tip"
+    PASSENGERS ||--o{ SCHEDULED_RIDES : "books for later"
+    SCHEDULED_RIDES |o--o| RIDES : "becomes"
     PASSENGERS ||--o{ SAVED_PLACES : "saves"
 
     PASSENGERS {
@@ -90,5 +92,15 @@ erDiagram
         TEXT label "UNIQUE per passenger"
         TEXT address "NOT NULL"
         TEXT icon "home, work, study, heart, pin"
+        TEXT created_at "NOT NULL"
+    }
+    SCHEDULED_RIDES {
+        INTEGER schedule_id PK
+        INTEGER passenger_id FK "to PASSENGERS"
+        TEXT pickup_at "Almaty time, CHECK > created_at"
+        TEXT car_class "economy, comfort, minivan, business"
+        INTEGER price "CHECK > 0, fixed at booking"
+        TEXT status "waiting, dispatched, cancelled, missed"
+        INTEGER ride_id FK "to RIDES, UNIQUE, set when dispatched"
         TEXT created_at "NOT NULL"
     }

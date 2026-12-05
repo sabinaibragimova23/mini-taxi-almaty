@@ -17,7 +17,7 @@ Live site: https://mini-taxi-almaty.onrender.com
 | Diagram | File |
 |---|---|
 | Use-case diagram (3 actors, 12 use cases) | [docs/use-case diagram.pdf](docs/use-case%20diagram.pdf) · source [docs/use_case.puml](docs/use_case.puml) |
-| ER diagram (10 tables with PK and FK) | [docs/erd.png](docs/erd.png) · source [docs/erd.dbml](docs/erd.dbml) |
+| ER diagram (11 tables with PK and FK) | [docs/erd.png](docs/erd.png) · source [docs/erd.dbml](docs/erd.dbml) |
 | Architecture (frontend, backend, database) | [docs/architecture.png](docs/architecture.png) · source [docs/architecture.mmd](docs/architecture.mmd) |
 
 ![Architecture](docs/architecture.png)
@@ -27,16 +27,16 @@ Live site: https://mini-taxi-almaty.onrender.com
 | # | Student ID | Full name | GitHub username | Contribution |
 |---|---|---|---|---|
 | 1 | 24B031835 | Kelgenbayeva Sandugash | sleepiingatlast | ride cancellation and cancellation penalty, ride tips |
-| 2 | 24B031809 | Sabina Ibragimova | sabinaibragimova23 | project base and 5 main tables, password and rating columns, ERD, driver shifts, fare rules and price popup, saved places, footer, Start/Finish ride, car classes |
+| 2 | 24B031809 | Sabina Ibragimova | sabinaibragimova23 | project base and 5 main tables, password and rating columns, ERD, driver shifts, fare rules and price popup, saved places, footer, Start/Finish ride, car classes, admin CRUD, scheduled rides, price forecast |
 | 3 | 24B031589 | Nazerke Abdykhalyk | errkoon | ride rating with stars, comments, ready feedback options, tips and driver earnings dashboard |
 | 4 | 24B031984 | Alinur Sagynbek | Asagynbek0 | login with password and hashing, deploy on Render, map home page, traffic and weather in prices, road routes, dark theme, Almaty time |
 | 5 | 24B031592 | Alina Ten | linnnn21 | booking tests, QA tests, ride history and security tests, review editing within one hour |
 
 ## Database
 
-10 tables: PASSENGERS, DRIVERS, CARS, RIDES, PAYMENTS (the 5 main ones), RIDE_TIPS, DRIVER_SHIFTS,
+11 tables: PASSENGERS, DRIVERS, CARS, RIDES, PAYMENTS (the 5 main ones), RIDE_TIPS, DRIVER_SHIFTS, SCHEDULED_RIDES,
 FARE_RULES, CONDITIONS, SAVED_PLACES. All tables are in `schema.sql`. Changes to an existing `taxi.db` are in `migrations/`
-(001 to 012) and are applied automatically when the app starts. `docs/constraints_demo.sql` has 21 checks
+(001 to 013) and are applied automatically when the app starts. `docs/constraints_demo.sql` has 24 checks
 that show the constraints working (run them in DB Browser for SQLite).
 
 ## Tests
@@ -46,7 +46,7 @@ pip install pytest
 python -m pytest
 ```
 
-142 tests in `test_*.py` (booking, login and roles, ratings, cancellation, start and finish of a ride, car classes, admin CRUD, shifts, prices, saved places,
+152 tests in `test_*.py` (booking, login and roles, ratings, cancellation, start and finish of a ride, car classes, admin CRUD, scheduled rides, price forecast, shifts, prices, saved places,
 traffic and weather, routes, security). All of them pass.
 
 ## AI usage
@@ -121,7 +121,12 @@ An existing `taxi.db` is upgraded automatically on start (see `migrations/`).
 | POST | /api/conditions | admin | set `{traffic, accident_district, weather_mode}` |
 | GET / POST | /api/fare_rules, /api/fare_rules/:key | admin | all prices / change a price or switch it on/off |
 | GET | /api/driver_shifts, /api/reports/driver-hours | admin | all shifts, hours online per driver (7 days) |
-| POST | /api/quote | passenger / driver / admin | price of a route `{pickup, dropoff, car_class}` with the price in every class |
+| POST | /api/quote | passenger / driver / admin | price of a route `{pickup, dropoff, car_class, pickup_at?}` with the price in every class |
+| POST | /api/forecast | passenger / driver / admin | price of the route for every hour of a day `{pickup, dropoff, car_class, date?}` |
+| POST | /api/scheduled | passenger | book a ride for later `{pickup, dropoff, car_class, pickup_at}` (30 min – 7 days ahead) |
+| GET | /api/my/scheduled | passenger | own scheduled rides |
+| POST | /api/scheduled/:id/cancel | passenger (own) / admin | cancel a waiting scheduled ride |
+| GET | /api/scheduled_rides | admin | all scheduled rides |
 | PUT | /api/passengers/:id, /api/drivers/:id, /api/cars/:id | admin | edit a record |
 | DELETE | /api/passengers/:id, /api/drivers/:id, /api/cars/:id | admin | delete a record (409 if other records point to it) |
 | POST | /api/rides/:id/start | driver (own) | passenger is in the car: `requested` → `in_progress`, saves `trip_started_at` |
@@ -181,6 +186,35 @@ SQLite can't change a CHECK with `ALTER TABLE`, so migration 010 rebuilds the RI
 all rows (`migrate_ride_status` in `app.py`, the same steps in `migrations/010_add_ride_in_progress.sql`).
 A CHECK makes sure a trip can't finish before it started. Query 13 in `queries.sql` shows how long trips
 really take per driver. Tests: `test_ride_status.py`.
+
+## Scheduled rides (migration 013)
+
+On the Book page the passenger chooses **Now** or **Later**. With Later they pick a date and time
+(30 minutes to 7 days ahead) and press **Schedule ride**.
+
+- The booking goes to a new table SCHEDULED_RIDES with status `waiting`. It has no driver yet.
+- The price is fixed at booking with the rules of the pickup time (a ride at 23:30 gets the night fare).
+  Live traffic and weather can't be known in advance, so they are not added.
+- **15 minutes before** the pickup time the app makes a normal ride from it: the best free driver of that
+  class gets it, `status` becomes `dispatched` and `ride_id` points to the new ride. If no driver is free,
+  it tries again on the next request; 30 minutes after the pickup time it becomes `missed`.
+- There is no background job: every API call first runs `dispatch_due()` (`@app.before_request`),
+  so the schedule is sent as soon as anyone uses the site.
+- Rules: at most 3 waiting schedules per passenger, not two for the same minute (partial UNIQUE index),
+  `CHECK ((status = 'dispatched') = (ride_id IS NOT NULL))`, `CHECK (pickup_at > created_at)`.
+- Demo: Aigerim has a ride to the airport tomorrow at 06:00.
+- Tests: `test_scheduled.py`. Queries 16–17, checks 22–24.
+
+## Smart Fare Forecast
+
+Next to Now / Later there is a small **Best time** button (green with the saving, like "Best time −17%", when a cheaper hour exists). It opens **Price during the day**: the price of the same route and class for
+every hour of today or tomorrow, and the cheapest time ("Now: 4 100 ₸. Cheapest: 3 410 ₸ (−17%) at 10:00–17:00").
+A tap on an hour switches the form to Later with that time.
+
+- No machine learning: the price comes from the same fare rules (night 23:00–06:00, rush hour on weekdays
+  07–10 and 17–20, car class), so it can be counted exactly for any hour.
+- Traffic, accidents and weather are known only for now, so they are added only to the current hour.
+- Endpoint: `POST /api/forecast`. Tests: `test_scheduled.py`.
 
 ## Admin panel: CRUD
 

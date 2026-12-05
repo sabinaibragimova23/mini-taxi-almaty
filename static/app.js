@@ -59,15 +59,15 @@ function renderClassPick(classes) {
   if (!box) return;
   if (!classes) { box.innerHTML = ""; return; }
   box.innerHTML = classes.map(c => `
-    <button type="button" class="class-card ${c.key === state.carClass ? "on" : ""}" data-class="${c.key}" aria-pressed="${c.key === state.carClass}" ${c.free_cars ? "" : 'aria-disabled="true"'}>
+    <button type="button" class="class-card ${c.key === state.carClass ? "on" : ""}" data-class="${c.key}" aria-pressed="${c.key === state.carClass}" ${c.free_cars === 0 ? 'aria-disabled="true"' : ""}>
       <span class="class-ico" aria-hidden="true">${CLASS_ICON[c.key]}</span>
       <b>${esc(c.name)}</b>
       <span class="class-price">${money(c.price)}</span>
-      <span class="class-note">${c.free_cars ? CLASS_INFO[c.key].note : "no free cars now"}</span>
+      <span class="class-note">${c.free_cars === 0 ? t("no free cars now") : t(CLASS_INFO[c.key].note)}</span>
     </button>`).join("");
 }
 
-const state = { carClass: "economy", me: null, places: [], pickup: "", dropoff: "", table: "passengers", rideFilter: "", view: null, loginRole: "passenger", cond: null };
+const state = { when: "now", pickupAt: "", forecastDate: "", carClass: "economy", me: null, places: [], pickup: "", dropoff: "", table: "passengers", rideFilter: "", view: null, loginRole: "passenger", cond: null };
 
 /* =========================== ROLES & NAVIGATION =========================== */
 const ROLE_VIEWS = {
@@ -536,6 +536,7 @@ async function loadBook() {
   $("#greeting").textContent = `Where to, ${state.me.name.split(" ")[0]}?`;
   syncRoute();
   await renderActiveBanner();
+  renderScheduled().catch(() => {});
 }
 
 const penaltyDialog = $("#penaltyDialog");
@@ -711,6 +712,7 @@ async function syncRoute() {
 
   if (!state.pickup || !state.dropoff) {
     renderClassPick(null);
+    $("#forecastBtn").hidden = true;
     box.innerHTML = `<div class="quote-empty">Choose a route to see the price</div>`;
     return updateOrderBtn();
   }
@@ -718,9 +720,11 @@ async function syncRoute() {
   try {
     const q = await api("/api/quote", {
       method: "POST",
-      body: { pickup: state.pickup, dropoff: state.dropoff, car_class: state.carClass },
+      body: { pickup: state.pickup, dropoff: state.dropoff, car_class: state.carClass,
+              ...(state.when === "later" && state.pickupAt ? { pickup_at: state.pickupAt } : {}) },
     });
     renderClassPick(q.classes);
+    loadForecast().catch(() => {});
 
     const completedRides = Number(q.completed_rides) || 0;
     const hasDiscount = Boolean(q.has_discount);
@@ -795,6 +799,11 @@ async function syncRoute() {
 
 function updateOrderBtn() {
     const btn = $("#orderBtn");
+    if (state.when === "later" && !window.hasUnpaidPenalty) {    // scheduling is allowed even during a ride
+      btn.disabled = !state.quoteOk || !state.pickupAt;
+      btn.textContent = t("Schedule ride");
+      return;
+    }
     const blocked = btn.dataset.blocked === "1";
     btn.disabled = blocked ? false : !state.quoteOk;
     btn.textContent = blocked ? "You already have a ride" : "Book a taxi";
@@ -811,9 +820,186 @@ $("#pickupSelect").addEventListener("change", e => { state.pickup = e.target.val
 $("#dropoffSelect").addEventListener("change", e => { state.dropoff = e.target.value; syncRoute(); });
 $("#swapBtn").addEventListener("click", () => { [state.pickup, state.dropoff] = [state.dropoff, state.pickup]; syncRoute(); });
 
+/* =========================== SCHEDULED RIDES + FARE FORECAST (Student 2) =========================== */
+const pad2 = n => String(n).padStart(2, "0");
+const localStr = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+const dateOnly = s => String(s).slice(0, 10);
+const fmtWhen = s => {                                   // "2026-12-07 06:00" -> "Mon 07 Dec · 06:00"
+  const d = new Date(String(s).replace(" ", "T"));
+  const loc = { ru: "ru-RU", kz: "kk-KZ" }[window.getLanguage?.()] || "en-GB";
+  return `${d.toLocaleDateString(loc, { weekday: "short", day: "2-digit", month: "short" })} · ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+};
+function defaultPickupAt() {                             // the next full hour that is at least 45 min away
+  const d = new Date(Date.now() + 45 * 60000);
+  d.setMinutes(0, 0, 0); d.setHours(d.getHours() + 1);
+  return localStr(d);
+}
+function setWhen(mode, at) {
+  state.when = mode;
+  $$("#whenPick button").forEach(b => { const on = b.dataset.when === mode; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+  const inp = $("#whenInput");
+  inp.hidden = mode !== "later";
+  if (mode === "later") {
+    inp.min = localStr(new Date(Math.ceil((Date.now() + 30 * 60000) / 300000) * 300000));   // on the 5-minute step
+    inp.max = localStr(new Date(Date.now() + 7 * 86400000));
+    state.pickupAt = at || state.pickupAt || defaultPickupAt();
+    inp.value = state.pickupAt;
+    state.forecastDate = dateOnly(state.pickupAt);
+  } else {
+    state.forecastDate = "";
+  }
+  syncRoute();
+}
+$("#whenPick").addEventListener("click", e => { const b = e.target.closest("[data-when]"); if (b) setWhen(b.dataset.when); });
+$("#whenInput").addEventListener("change", e => {
+  state.pickupAt = e.target.value;
+  state.forecastDate = dateOnly(state.pickupAt);
+  syncRoute();
+});
+
+async function scheduleSubmit() {
+  const btn = $("#orderBtn");
+  btn.disabled = true;
+  btn.textContent = t("Scheduling...");
+  try {
+    const r = await api("/api/scheduled", { method: "POST",
+      body: { pickup: state.pickup, dropoff: state.dropoff, car_class: state.carClass, pickup_at: state.pickupAt } });
+    toast(`${t("Ride scheduled")}: ${fmtWhen(r.pickup_at)}`);
+    state.pickup = ""; state.dropoff = "";
+    setWhen("now");
+    await renderScheduled();
+    $("#scheduledBox").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } catch (err) { toast(err.message, true); updateOrderBtn(); }
+}
+
+const SCHEDULE_STATUS = { waiting: "scheduled", dispatched: "driver assigned", cancelled: "cancelled", missed: "no driver found" };
+async function renderScheduled() {
+  const box = $("#scheduledBox");
+  if (!box || state.me?.role !== "passenger") return;
+  const list = await api("/api/my/scheduled");
+  const waiting = list.filter(s => s.status === "waiting");
+  const recent = list.filter(s => s.status !== "waiting").slice(0, 2);
+  if (!waiting.length && !recent.length) { box.innerHTML = ""; return; }
+  box.innerHTML = `<div class="card sched-card">
+    <div class="sched-head"><h3>${t("My scheduled rides")}</h3>
+      <span class="muted">${t("A driver gets the ride 15 minutes before the pickup time.")}</span></div>
+    <ul class="sched-list">${[...waiting, ...recent].map(s => `
+      <li class="sched-item ${s.status}">
+        <div class="sched-time"><b>${fmtWhen(s.pickup_at)}</b><span class="badge sched-${s.status}">${t(SCHEDULE_STATUS[s.status])}</span></div>
+        <div class="sched-route">${esc(s.pickup_address)} → <b>${esc(s.dropoff_address)}</b> ${classTag(s.car_class)}</div>
+        <div class="sched-side"><b>${money(s.price)}</b>
+          ${s.status === "waiting" ? `<button type="button" class="btn ghost small" data-sched-cancel="${s.schedule_id}">${t("Cancel")}</button>` : ""}</div>
+      </li>`).join("")}</ul></div>`;
+}
+$("#scheduledBox").addEventListener("click", async e => {
+  const b = e.target.closest("[data-sched-cancel]");
+  if (!b) return;
+  try { await api(`/api/scheduled/${b.dataset.schedCancel}/cancel`, { method: "POST" }); toast(t("Scheduled ride cancelled")); renderScheduled(); }
+  catch (err) { toast(err.message, true); }
+});
+
+let forecastReq = 0;
+async function loadForecast() {
+  const chip = $("#forecastBtn");
+  if (!state.pickup || !state.dropoff) { chip.hidden = true; return; }
+  if (!$("#forecastDialog").open) { chip.dataset.pct = ""; if (state.when === "now") state.forecastDate = ""; }
+  const req = ++forecastReq;
+  const f = await api("/api/forecast", { method: "POST",
+    body: { pickup: state.pickup, dropoff: state.dropoff, car_class: state.carClass, ...(state.forecastDate ? { date: state.forecastDate } : {}) } });
+  if (req !== forecastReq) return;                       // an older answer came after a newer one
+  state.forecast = f;
+  // the chip in the form shows how much you can save; the chart itself is in a dialog
+  chip.hidden = false;
+  if (f.now_price != null || !chip.dataset.pct) {          // the chip shows today's saving; another day doesn't change it
+    const pct = f.now_price ? Math.round((f.now_price - f.cheapest) / f.now_price * 100) : 0;
+    chip.dataset.pct = pct;
+    chip.classList.toggle("save", pct > 0);
+    $("#forecastChipText").textContent = pct > 0 ? `${t("Best time")} −${pct}%` : t("Best time");
+  }
+  if ($("#forecastDialog").open) renderForecast(f);
+}
+
+function hourRanges(hours) {                              // [6,7,8,10] -> "06:00–09:00, 10:00–11:00"
+  const out = [];
+  for (const h of hours) {
+    const last = out[out.length - 1];
+    if (last && last[1] === h) last[1] = h + 1; else out.push([h, h + 1]);
+  }
+  return out.map(([a, b]) => `${pad2(a)}:00–${pad2(b % 24)}:00`).join(", ");
+}
+
+function renderForecast(f) {
+  const box = $("#forecastBox");
+  const max = Math.max(...f.hours.map(h => h.price));
+  const today = localStr(new Date()).slice(0, 10);
+  const tomorrow = localStr(new Date(Date.now() + 86400000)).slice(0, 10);
+  const selHour = state.when === "later" && dateOnly(state.pickupAt) === f.date ? Number(state.pickupAt.slice(11, 13)) : null;
+  const pct = f.now_price ? Math.round((f.now_price - f.cheapest) / f.now_price * 100) : 0;
+  const bestHour = f.best_hours[0];
+  const tip = f.now_price != null && f.saving > 0
+    ? `<span>${t("Now")}: <b>${money(f.now_price)}</b>.</span> <span>${t("Cheapest")}: <b>${money(f.cheapest)}</b> (−${pct}%) ${t("at")} <b>${hourRanges(f.best_hours)}</b></span>`
+    : f.now_price != null
+      ? `<span>${t("Now is already the cheapest time")}: <b>${money(f.now_price)}</b></span>`
+      : `<span>${t("Cheapest")}: <b>${money(f.cheapest)}</b> ${t("at")} <b>${hourRanges(f.best_hours)}</b></span>`;
+  box.innerHTML = `
+    <div class="fc-head">
+      <h3>${t("Price during the day")}</h3>
+      <div class="fc-days" role="group" aria-label="Day">
+        <button type="button" data-fc-day="${today}" class="${f.date === today ? "on" : ""}">${t("Today")}</button>
+        <button type="button" data-fc-day="${tomorrow}" class="${f.date === tomorrow ? "on" : ""}">${t("Tomorrow")}</button>
+        ${f.date !== today && f.date !== tomorrow ? `<button type="button" class="on">${fmtWhen(f.date + " 00:00").split(" · ")[0]}</button>` : ""}
+      </div>
+    </div>
+    <p class="fc-tip">${tip}</p>
+    <div class="fc-chart" role="img" aria-label="${t("Price for every hour of the day")}">
+      ${f.hours.map(h => {
+        const cls = [h.past ? "past" : "", f.best_hours.includes(h.hour) && !h.past ? "best" : "", h.now ? "now" : "", h.hour === selHour ? "sel" : ""].join(" ");
+        const why = h.extras.length ? " · " + h.extras.map(x => t(EXTRA_NAME[x] || x)).join(", ") : "";
+        return `<button type="button" class="fc-bar ${cls}" data-fc-hour="${h.hour}" ${h.past ? "disabled" : ""}
+          style="--h:${(h.price / max * 100).toFixed(1)}%" aria-label="${pad2(h.hour)}:00 ${money(h.price)}">
+          <span class="fc-tt">${pad2(h.hour)}:00 · <b>${money(h.price)}</b>${why}</span></button>`;
+      }).join("")}
+    </div>
+    <div class="fc-axis" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>23</span></div>
+    <div class="fc-foot">
+      <span class="fc-key"><i class="k-best"></i>${t("cheapest")}</span>
+      ${f.hours.some(h => h.now) ? `<span class="fc-key"><i class="k-now"></i>${t("now")}</span>` : ""}
+      <span class="muted">${t("Tap an hour to book a ride for that time.")}</span>
+      ${bestHour != null && !(f.now_price != null && f.saving <= 0) ? `<button type="button" class="btn ghost small" data-fc-hour="${bestHour}">${t("Book for")} ${pad2(bestHour)}:00</button>` : ""}
+    </div>`;
+}
+document.addEventListener("languagechange", () => {
+  if (state.view !== "book") return;
+  renderScheduled().catch(() => {});
+  if (state.pickup && state.dropoff) loadForecast().catch(() => {});
+});
+const EXTRA_NAME = { night: "night", rush: "rush hour", traffic_moderate: "traffic", traffic_heavy: "heavy traffic", accident: "accident", rain: "rain", snow: "snow" };
+
+$("#forecastBtn").addEventListener("click", () => {
+  if (!state.forecast) return;
+  renderForecast(state.forecast);
+  $("#forecastDialog").showModal();
+});
+$("#forecastDialogClose").addEventListener("click", () => $("#forecastDialog").close());
+$("#forecastDialog").addEventListener("click", e => { if (e.target === e.currentTarget) e.currentTarget.close(); });   // click outside
+
+$("#forecastBox").addEventListener("click", e => {
+  const day = e.target.closest("[data-fc-day]");
+  if (day) { state.forecastDate = day.dataset.fcDay; loadForecast().catch(err => toast(err.message, true)); return; }
+  const hb = e.target.closest("[data-fc-hour]");
+  if (!hb || hb.disabled) return;
+  const date = state.forecastDate || localStr(new Date()).slice(0, 10);
+  let at = `${date}T${pad2(hb.dataset.fcHour)}:00`;
+  if (new Date(at) < new Date(Date.now() + 30 * 60000)) at = localStr(new Date(Math.ceil((Date.now() + 31 * 60000) / 300000) * 300000));
+  $("#forecastDialog").close();
+  setWhen("later", at);
+  toast(`${t("Pickup time")}: ${fmtWhen(at.replace("T", " "))}`);
+});
+
 $("#orderForm").addEventListener("submit", async e => {
   e.preventDefault();
   const btn = $("#orderBtn");
+  if (state.when === "later" && !window.hasUnpaidPenalty) return scheduleSubmit();
 
   if (btn.textContent.includes("Pay penalty") || btn.dataset.blocked === "1" || window.hasUnpaidPenalty) {
       const payDlg = $("#payPenaltyDialog");
@@ -1718,6 +1904,7 @@ const TABLES = {
   cars: { desc: "Cars used for rides", cols: ["car_id", "driver_id", "plate_number", "model", "color", "car_class"], pk: "car_id", fk: { driver_id: "DRIVERS" }, why: "A driver can change cars or have two, so car data is kept separately from the driver (see drivers 2 and 3). The class belongs to the car: a ride gets its class through car_id." },
   rides: { desc: "One row for every ride", cols: ["ride_id", "passenger_id", "driver_id", "car_id", "pickup_address", "dropoff_address", "start_time", "status", "price", "ride_rating", "ride_comment", "feedback_tags", "trip_started_at", "trip_finished_at"], pk: "ride_id", fk: { passenger_id: "PASSENGERS", driver_id: "DRIVERS", car_id: "CARS" }, why: "This is the main action. It connects a passenger, a driver and a car." },
   fare_rules: { desc: "All prices and extra charges", cols: ["rule_key", "name", "kind", "amount", "applies_to", "active", "updated_at"], pk: "rule_key", fk: {}, why: "Prices are data, not code: the admin changes them in the Prices panel. A ride keeps the price saved at booking." },
+  scheduled_rides: { desc: "Rides booked for a later time", cols: ["schedule_id", "passenger_id", "pickup_address", "dropoff_address", "car_class", "pickup_at", "price", "status", "ride_id", "created_at"], pk: "schedule_id", fk: { passenger_id: "PASSENGERS", ride_id: "RIDES" }, why: "A booking for later is not a ride yet: it has no driver. 15 minutes before pickup_at it becomes a ride, and ride_id points to it (UNIQUE: one schedule gives one ride). CHECK: status is dispatched exactly when ride_id is set." },
   saved_places: { desc: "Passengers' favourite addresses", cols: ["place_id", "passenger_id", "label", "address", "icon", "created_at"], pk: "place_id", fk: { passenger_id: "PASSENGERS" }, why: "One passenger has many saved places (1:M). The same name twice for one passenger is refused by a UNIQUE rule." },
   driver_shifts: { desc: "When each driver was online", cols: ["shift_id", "driver_id", "started_at", "ended_at"], pk: "shift_id", fk: { driver_id: "DRIVERS" }, why: "A driver is online while their shift has no ended_at. Only online drivers get orders." },
   ride_tips: { desc: "Tips from passengers", cols: ["tip_id", "ride_id", "amount", "created_at"], pk: "tip_id", fk: { ride_id: "RIDES" }, why: "A tip is optional and is kept apart from the ride price. One ride can have at most one tip (UNIQUE ride_id)." },
@@ -1813,7 +2000,7 @@ async function renderSide(t, count, editRow) {
     <div class="why">${m.why}</div>
     ${fks.length ? `<strong style="font-size:13px">Foreign keys</strong><ul class="fk-list">${fks.map(([c, to]) => `<li>${c} → ${to}</li>`).join("")}</ul>` : ""}
     ${form ? `<form id="addForm" class="${editing ? "editing" : ""}"><strong style="display:block;margin-top:14px;font-size:13px">${formTitle}</strong>${form}${formBtn}</form>`
-      : `<p class="muted" style="font-size:13px">${{rides: "Records are created when a passenger books a ride.", conditions: "The admin changes these in the Prices tab. Weather can also come from the internet.", fare_rules: "The admin changes prices in the Prices tab.", driver_shifts: "A shift starts when a driver presses Go online.", saved_places: "Passengers add these on the Book page.", ride_tips: "A passenger adds a tip after a completed ride."}[t] || "Records are created when a driver completes a ride."}</p>`}`;
+      : `<p class="muted" style="font-size:13px">${{rides: "Records are created when a passenger books a ride.", conditions: "The admin changes these in the Prices tab. Weather can also come from the internet.", fare_rules: "The admin changes prices in the Prices tab.", driver_shifts: "A shift starts when a driver presses Go online.", saved_places: "Passengers add these on the Book page.", scheduled_rides: "Passengers book these with Later on the Book page.", ride_tips: "A passenger adds a tip after a completed ride."}[t] || "Records are created when a driver completes a ride."}</p>`}`;
   if (editing) {                                     // fill the form with the record; password may stay empty
     const f = $("#addForm");
     for (const el of f.elements) {

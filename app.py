@@ -409,6 +409,8 @@ def init_db(force=False):
     migrate_ride_status(con)        # migration 010: in_progress status, trip start and finish time
     migrate_car_class(con)          # migration 011: Economy / Comfort / Minivan
     migrate_business_class(con)     # migration 012: Business
+    # migration 013 (scheduled_rides) is a new table: schema.sql creates it with CREATE TABLE IF NOT EXISTS
+    seed_schedule(con)
     insert_default_fares(con)       # adds the class prices to an old database
     con.commit()
     con.close()
@@ -464,6 +466,26 @@ def seed_car_classes(con):
     if con.execute("SELECT 1 FROM drivers WHERE driver_id=?", (DEMO_MINIVAN[0],)).fetchone():
         con.execute("""INSERT OR IGNORE INTO cars(driver_id, plate_number, model, color, car_class)
                        VALUES (?,?,?,?,?)""", DEMO_MINIVAN)
+
+
+def seed_schedule(con):
+    """Migration 013 demo data: Aigerim has a ride to the airport tomorrow at 06:00 (only if the table is empty)."""
+    if con.execute("SELECT COUNT(*) FROM scheduled_rides").fetchone()[0]:
+        return
+    if not con.execute("SELECT 1 FROM passengers WHERE passenger_id=1").fetchone():
+        return
+    now = now_local()
+    when = (now + timedelta(days=1)).replace(hour=6, minute=0, second=0, microsecond=0)
+    rules = {r[0]: {"name": r[1], "kind": r[2], "amount": r[3], "active": r[5]} for r in
+             con.execute("SELECT rule_key, name, kind, amount, applies_to, active FROM fare_rules")}
+    try:
+        price = quote("KBTU (59 Tole Bi St)", "Almaty Airport", when=when, rules=rules or None)["price"]
+    except Exception:
+        return
+    con.execute("""INSERT INTO scheduled_rides(passenger_id, pickup_address, dropoff_address, car_class,
+                                               pickup_at, price, created_at)
+                   VALUES (1, 'KBTU (59 Tole Bi St)', 'Almaty Airport', 'economy', ?, ?, ?)""",
+                (when.strftime("%Y-%m-%d %H:%M"), price, now.strftime("%Y-%m-%d %H:%M")))
 
 
 def seed_business_car(con):
@@ -836,15 +858,19 @@ def api_quote():
         db_conn = get_db() if 'get_db' in globals() else db.get_db()
         car_class = b.get("car_class") or "economy"
         cond, rules = current_conditions(db_conn), load_fare_rules(db_conn)
-        q = quote(b.get("pickup"), b.get("dropoff"), rules=rules, conditions=cond, car_class=car_class)
+        # a scheduled ride (Student 2): price of the pickup time, without live traffic/weather and discount
+        when = parse_local(b.get("pickup_at")) if b.get("pickup_at") else None
+        if when:
+            cond, has_discount = None, False
+        q = quote(b.get("pickup"), b.get("dropoff"), when=when, rules=rules, conditions=cond, car_class=car_class)
         # price of the same route in every class, and how many free cars of that class are online now
         q["classes"] = []
         for key, c in CAR_CLASSES.items():
-            price = quote(b.get("pickup"), b.get("dropoff"), rules=rules, conditions=cond, car_class=key)["price"]
+            price = quote(b.get("pickup"), b.get("dropoff"), when=when, rules=rules, conditions=cond, car_class=key)["price"]
             if has_discount:
                 price -= round(price * 0.05)
             q["classes"].append({"key": key, "name": c["name"], "seats": c["seats"], "price": price,
-                                 "free_cars": free_cars(db_conn, key)})
+                                 "free_cars": None if when else free_cars(db_conn, key)})
         
         q["completed_rides"] = completed_rides
         q["has_discount"] = has_discount
@@ -1079,6 +1105,187 @@ def my_rides():
         (g.user["id"],))))
 
 
+def pick_driver(db, car_class):
+    """An online, free driver with a car of the chosen class, highest rating first."""
+    return db.execute("""
+        SELECT d.driver_id, c.car_id FROM drivers d
+        JOIN cars c ON c.driver_id = d.driver_id AND c.car_class = ?
+        WHERE (c.car_class <> 'business' OR d.rating >= ?)
+          AND NOT EXISTS (SELECT 1 FROM rides r WHERE r.driver_id=d.driver_id AND r.status IN ('requested','in_progress'))
+          AND EXISTS (SELECT 1 FROM driver_shifts s WHERE s.driver_id=d.driver_id AND s.ended_at IS NULL)
+        ORDER BY d.rating DESC, RANDOM() LIMIT 1""", (car_class, BUSINESS_MIN_RATING)).fetchone()
+
+
+# ---------- Scheduled rides (Student 2, migration 013) ----------
+# The passenger books a ride for a later time (30 min to 7 days ahead). The price is fixed at booking with
+# the rules of the pickup time (night, rush hour). Live traffic and weather can't be known in advance.
+# DISPATCH_BEFORE minutes before the pickup the schedule becomes a normal ride with a driver.
+# There is no background job: every API call first runs dispatch_due(), so a waiting schedule
+# is sent as soon as anyone uses the site after that moment.
+SCHEDULE_MIN_AHEAD = timedelta(minutes=30)
+SCHEDULE_MAX_AHEAD = timedelta(days=7)
+DISPATCH_BEFORE = timedelta(minutes=15)
+MISSED_AFTER = timedelta(minutes=30)       # no free driver 30 min after the pickup time -> missed
+MAX_WAITING_SCHEDULES = 3
+
+
+def parse_local(value):
+    """'2026-12-07T06:30' or '2026-12-07 06:30' -> datetime, or None."""
+    try:
+        return datetime.strptime(str(value).strip().replace("T", " ")[:16], "%Y-%m-%d %H:%M")
+    except ValueError:
+        return None
+
+
+def dispatch_due(db):
+    """Turn waiting schedules into rides when their time comes. Returns how many were sent."""
+    now = now_local()
+    soon = (now + DISPATCH_BEFORE).strftime("%Y-%m-%d %H:%M")
+    late = (now - MISSED_AFTER).strftime("%Y-%m-%d %H:%M")
+    sent = 0
+    db.execute("UPDATE scheduled_rides SET status='missed' WHERE status='waiting' AND pickup_at < ?", (late,))
+    due = db.execute("""SELECT * FROM scheduled_rides WHERE status='waiting' AND pickup_at <= ?
+                        ORDER BY pickup_at""", (soon,)).fetchall()
+    for sch in due:
+        busy = db.execute("SELECT 1 FROM rides WHERE passenger_id=? AND status IN ('requested','in_progress')",
+                          (sch["passenger_id"],)).fetchone()
+        pick = None if busy else pick_driver(db, sch["car_class"])
+        if not pick:
+            continue                                   # try again on the next request
+        cur = db.execute("""INSERT INTO rides(passenger_id, driver_id, car_id, pickup_address, dropoff_address,
+                                              start_time, status, price)
+                            VALUES (?,?,?,?,?,?, 'requested', ?)""",
+                         (sch["passenger_id"], pick["driver_id"], pick["car_id"], sch["pickup_address"],
+                          sch["dropoff_address"], now.strftime("%Y-%m-%d %H:%M"), sch["price"]))
+        db.execute("UPDATE scheduled_rides SET status='dispatched', ride_id=? WHERE schedule_id=?",
+                   (cur.lastrowid, sch["schedule_id"]))
+        sent += 1
+    db.commit()
+    return sent
+
+
+@app.before_request
+def run_dispatch():
+    if request.path.startswith("/api/") and request.path != "/api/reset":
+        try:
+            dispatch_due(get_db())
+        except sqlite3.Error:
+            pass                                       # never block a request because of the dispatcher
+
+
+SCHEDULE_SELECT = """
+    SELECT s.*, r.status AS ride_status, p.full_name AS passenger_name
+    FROM scheduled_rides s
+    JOIN passengers p ON p.passenger_id = s.passenger_id
+    LEFT JOIN rides r ON r.ride_id = s.ride_id"""
+
+
+@app.post("/api/scheduled")
+@require("passenger")
+def schedule_ride():
+    b, db, pid = body(), get_db(), g.user["id"]
+    when = parse_local(b.get("pickup_at"))
+    now = now_local()
+    if not when:
+        return bad("Choose the date and time of the pickup")
+    if when < now + SCHEDULE_MIN_AHEAD:
+        return bad("Book at least 30 minutes ahead. For a ride now, use Book a taxi")
+    if when > now + SCHEDULE_MAX_AHEAD:
+        return bad("You can book at most 7 days ahead")
+    car_class = b.get("car_class") or "economy"
+    try:
+        q = quote(b.get("pickup"), b.get("dropoff"), when=when, conditions=None, car_class=car_class)
+    except ValueError as e:
+        return bad(str(e))
+    waiting = db.execute("SELECT COUNT(*) FROM scheduled_rides WHERE passenger_id=? AND status='waiting'",
+                         (pid,)).fetchone()[0]
+    if waiting >= MAX_WAITING_SCHEDULES:
+        return bad(f"You can have at most {MAX_WAITING_SCHEDULES} scheduled rides at a time", 409)
+    try:
+        cur = db.execute("""INSERT INTO scheduled_rides(passenger_id, pickup_address, dropoff_address, car_class,
+                                                        pickup_at, price, created_at)
+                            VALUES (?,?,?,?,?,?,?)""",
+                         (pid, b["pickup"], b["dropoff"], car_class, when.strftime("%Y-%m-%d %H:%M"), q["price"],
+                          now.strftime("%Y-%m-%d %H:%M")))
+        db.commit()
+    except sqlite3.IntegrityError:
+        return bad("You already have a ride scheduled for this time", 409)
+    row = db.execute(SCHEDULE_SELECT + " WHERE s.schedule_id=?", (cur.lastrowid,)).fetchone()
+    return jsonify({**dict(row), "quote": q}), 201
+
+
+@app.get("/api/my/scheduled")
+@require("passenger")
+def my_scheduled():
+    return jsonify(rows(get_db().execute(
+        SCHEDULE_SELECT + " WHERE s.passenger_id=? ORDER BY (s.status='waiting') DESC, s.pickup_at DESC LIMIT 20",
+        (g.user["id"],))))
+
+
+@app.get("/api/scheduled_rides")
+@require("admin")
+def list_scheduled():
+    return jsonify(rows(get_db().execute(SCHEDULE_SELECT + " ORDER BY s.pickup_at DESC")))
+
+
+@app.post("/api/scheduled/<int:schedule_id>/cancel")
+@require("passenger", "admin")
+def cancel_scheduled(schedule_id):
+    db = get_db()
+    sch = db.execute("SELECT * FROM scheduled_rides WHERE schedule_id=?", (schedule_id,)).fetchone()
+    if not sch:
+        return bad("Scheduled ride not found", 404)
+    if g.user["role"] == "passenger" and sch["passenger_id"] != g.user["id"]:
+        return bad("This is not your scheduled ride", 403)
+    if sch["status"] != "waiting":
+        return bad("Only a waiting scheduled ride can be cancelled. If a driver is already on the way, "
+                   "cancel the ride itself", 409)
+    db.execute("UPDATE scheduled_rides SET status='cancelled' WHERE schedule_id=?", (schedule_id,))
+    db.commit()
+    return jsonify({"schedule_id": schedule_id, "status": "cancelled"})
+
+
+# ---------- Smart Fare Forecast (Student 2) ----------
+# The price of the same route for every hour of a day, from the same fare rules (night, rush hour, class).
+# No machine learning: the rules are known, so the price for any hour can be counted exactly.
+# Live traffic, accidents and weather are added only for the current hour, because nobody knows them ahead.
+
+@app.post("/api/forecast")
+@require("passenger", "driver", "admin")
+def fare_forecast():
+    b, db = body(), get_db()
+    now = now_local()
+    try:
+        day = datetime.strptime(b.get("date") or now.strftime("%Y-%m-%d"), "%Y-%m-%d")
+    except ValueError:
+        return bad("Date format: YYYY-MM-DD")
+    if not (now.date() <= day.date() <= (now + SCHEDULE_MAX_AHEAD).date()):
+        return bad("Forecast is for today and the next 7 days")
+    car_class = b.get("car_class") or "economy"
+    rules = load_fare_rules(db)
+    cond = current_conditions(db)
+    hours = []
+    try:
+        for h in range(24):
+            when = day.replace(hour=h, minute=30)
+            is_now = day.date() == now.date() and h == now.hour
+            q = quote(b.get("pickup"), b.get("dropoff"), when=when, rules=rules,
+                      conditions=cond if is_now else None, car_class=car_class)
+            hours.append({"hour": h, "price": q["price"], "now": is_now, "past": when < now - timedelta(minutes=30),
+                          "extras": [l["rule"] for l in q["lines"] if l["rule"] in
+                                     ("night", "rush", "traffic_moderate", "traffic_heavy", "accident", "rain", "snow")]})
+    except ValueError as e:
+        return bad(str(e))
+    future = [x for x in hours if not x["past"]] or hours
+    cheapest = min(x["price"] for x in future)
+    best = [x["hour"] for x in future if x["price"] == cheapest]
+    current = next((x["price"] for x in hours if x["now"]), None)
+    return jsonify({"date": day.strftime("%Y-%m-%d"), "car_class": car_class, "hours": hours,
+                    "cheapest": cheapest, "best_hours": best, "highest": max(x["price"] for x in future),
+                    "now_price": current,
+                    "saving": (current - cheapest) if current is not None else None})
+
+
 @app.post("/api/rides")
 @require("passenger")
 def book_ride():
@@ -1095,14 +1302,7 @@ def book_ride():
     done = db.execute("SELECT COUNT(*) FROM rides WHERE passenger_id=? AND status='completed'", (pid,)).fetchone()[0]
     if done > 0 and done % 10 == 0:
         q["price"] -= round(q["price"] * 0.05)
-    # an online, free driver with a car of the chosen class, highest rating first
-    pick = db.execute("""
-        SELECT d.driver_id, c.car_id FROM drivers d
-        JOIN cars c ON c.driver_id = d.driver_id AND c.car_class = ?
-        WHERE (c.car_class <> 'business' OR d.rating >= ?)
-          AND NOT EXISTS (SELECT 1 FROM rides r WHERE r.driver_id=d.driver_id AND r.status IN ('requested','in_progress'))
-          AND EXISTS (SELECT 1 FROM driver_shifts s WHERE s.driver_id=d.driver_id AND s.ended_at IS NULL)
-        ORDER BY d.rating DESC, RANDOM() LIMIT 1""", (car_class, BUSINESS_MIN_RATING)).fetchone()
+    pick = pick_driver(db, car_class)
     if not pick:
         if car_class != "economy":
             return bad(f"No free {CAR_CLASSES[car_class]['name']} cars right now. Try another class "
