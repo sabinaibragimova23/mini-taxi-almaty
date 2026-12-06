@@ -121,11 +121,16 @@
         <div class="route">
           <div class="route-line" aria-hidden="true"><i class="dot a"></i><i class="bar"></i><i class="dot b"></i></div>
           <div class="route-fields">
-            <label class="field"><span>From</span><select id="pickupSelect" required></select></label>
+            <label class="field"><span>From</span><input id="pickupSelect" type="text" list="addressSuggestions" placeholder="Enter pickup address" autocomplete="street-address" maxlength="200" required></label>
             <button type="button" class="swap" id="swapBtn" title="Swap" aria-label="Swap">⇅</button>
-            <label class="field"><span>To</span><select id="dropoffSelect" required></select></label>
+            <label class="field"><span>To</span><input id="dropoffSelect" type="text" list="addressSuggestions" placeholder="Enter destination address" autocomplete="street-address" maxlength="200" required></label>
+          <datalist id="addressSuggestions"></datalist>
           </div>
         </div>
+        <div class="address-search-row">
+          <span class="muted" id="addressSearchNote">Enter a pickup or destination address</span>
+        </div>
+        <div id="addressSearchResults" class="address-search-results" aria-live="polite"></div>
         <div class="when-row">
           <div class="when-pick" id="whenPick" role="group" aria-label="When">
             <button type="button" data-when="now" class="on" aria-pressed="true">Now</button>

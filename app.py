@@ -21,6 +21,7 @@ import re
 import sqlite3
 import time
 import urllib.request
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 
 from flask import Flask, g, jsonify, request, send_from_directory
@@ -76,6 +77,46 @@ PLACES = [
     {"id": "shymbulak", "name": "Shymbulak",                   "district": "Medeu",     "lat": 43.1281, "lng": 77.0807},
 ]
 PLACE_BY_NAME = {p["name"]: p for p in PLACES}
+
+# Geocode free-form passenger addresses with OpenStreetMap Nominatim. Results are
+# cached for the lifetime of the server; popular predefined places need no lookup.
+_GEOCODE_CACHE = {}
+_LAST_GEOCODE_AT = 0.0
+def resolve_place(address):
+    if not isinstance(address, str) or not address.strip() or len(address.strip()) > 200:
+        return None
+    address = address.strip()
+    if address in PLACE_BY_NAME:
+        return PLACE_BY_NAME[address]
+    cache_key = address.casefold()
+    if cache_key in _GEOCODE_CACHE:
+        return _GEOCODE_CACHE[cache_key]
+    params = urllib.parse.urlencode({
+        "q": address + ", Almaty, Kazakhstan", "format": "jsonv2", "limit": 1,
+        "countrycodes": "kz", "viewbox": "76.65,43.45,77.25,43.05", "bounded": 1
+    })
+    global _LAST_GEOCODE_AT
+    try:
+        # Nominatim usage policy: keep requests at or below one per second.
+        wait = 1.05 - (time.time() - _LAST_GEOCODE_AT)
+        if wait > 0:
+            time.sleep(wait)
+        req = urllib.request.Request(
+            "https://nominatim.openstreetmap.org/search?" + params,
+            headers={"User-Agent": "MiniTaxi-student-project/1.0 (address search)"})
+        with urllib.request.urlopen(req, timeout=5) as response:
+            results = json.loads(response.read().decode("utf-8"))
+        _LAST_GEOCODE_AT = time.time()
+        if not results:
+            _GEOCODE_CACHE[cache_key] = None
+            return None
+        result = results[0]
+        place = {"id": "custom", "name": address, "district": "Almaty",
+                 "lat": float(result["lat"]), "lng": float(result["lon"])}
+        _GEOCODE_CACHE[cache_key] = place
+        return place
+    except Exception:
+        return None
 
 # Fare (KZT)
 ROAD_FACTOR = 1.35          # roads are longer than a straight line
@@ -259,9 +300,9 @@ def quote(pickup_name, dropoff_name, when=None, rules=None, conditions=None, car
     the minimum fare too, after the extra charges (the x2 limit is only for extra charges)."""
     if car_class not in CAR_CLASSES:
         raise ValueError("Car class must be Economy, Comfort, Minivan or Business")
-    a, b = PLACE_BY_NAME.get(pickup_name), PLACE_BY_NAME.get(dropoff_name)
+    a, b = resolve_place(pickup_name), resolve_place(dropoff_name)
     if not a or not b:
-        raise ValueError("Choose pickup and drop-off points from the list")
+        raise ValueError("Address not found. Enter a valid address in Almaty and try again.")
     if a is b:
         raise ValueError("Pickup and drop-off are the same place")
     when = when or now_local()
@@ -836,6 +877,47 @@ def index():
 @app.get("/api/places")
 def api_places():
     return jsonify(PLACES)
+
+
+@app.get("/api/address-search")
+def api_address_search():
+    """Search real OSM addresses/places in Almaty via Photon (Komoot).
+
+    Called as the passenger types. Results are restricted to the Almaty area and
+    cached so the selected label can be resolved by the fare calculation.
+    """
+    query = (request.args.get("q") or "").strip()
+    if len(query) < 3 or len(query) > 160:
+        return jsonify({"results": []})
+    params = urllib.parse.urlencode({
+        "q": query, "limit": 8, "lang": "ru",
+        "lat": 43.2383, "lon": 76.945,
+        "bbox": "76.6,43.0,77.4,43.5"
+    })
+    try:
+        req = urllib.request.Request(
+            "https://photon.komoot.io/api/?" + params,
+            headers={"User-Agent": "MiniTaxi-student-project/1.0 (Almaty address search)"})
+        with urllib.request.urlopen(req, timeout=8) as response:
+            found = json.loads(response.read().decode("utf-8"))
+        results = []
+        for feature in found.get("features", []):
+            props = feature.get("properties", {})
+            coords = feature.get("geometry", {}).get("coordinates", [])
+            if len(coords) < 2:
+                continue
+            # Build a readable address while retaining the provider's full label.
+            parts = [props.get(k) for k in ("street", "housenumber", "name", "district", "city") if props.get(k)]
+            label = ", ".join(dict.fromkeys(str(x) for x in parts)) or props.get("name")
+            if not label:
+                continue
+            lat, lng = float(coords[1]), float(coords[0])
+            place = {"id": "custom", "name": label, "district": props.get("district", "Almaty"), "lat": lat, "lng": lng}
+            _GEOCODE_CACHE[label.casefold()] = place
+            results.append({"name": label, "lat": lat, "lng": lng})
+        return jsonify({"results": results})
+    except Exception:
+        return jsonify({"results": [], "error": "Address search is temporarily unavailable. Try again."}), 502
 
 
 def free_cars(db, car_class):

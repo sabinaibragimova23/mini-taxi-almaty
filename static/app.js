@@ -394,8 +394,8 @@ async function loadConditions() {
 async function ensurePlaces() {
   if (state.places.length) return;
   state.places = await api("/api/places");
-  $("#pickupSelect").innerHTML = placeOptions("Pickup point");
-  $("#dropoffSelect").innerHTML = placeOptions("Where to?");
+  // Popular places remain available as typing suggestions, but any address can be entered.
+  $("#addressSuggestions").innerHTML = state.places.map(p => `<option value="${esc(p.name)}"></option>`).join("");
 }
 async function loadHome() {
   await ensurePlaces();
@@ -722,9 +722,9 @@ async function syncRoute() {
   $("#pickupSelect").value = state.pickup;
   $("#dropoffSelect").value = state.dropoff;
   $("#mapTip").textContent = !state.pickup
-    ? "Click the pickup point, then the drop-off point"
+    ? "Enter any Almaty address or choose a popular place"
     : !state.dropoff
-      ? "Now choose where to go"
+      ? "Enter a destination address"
       : `${state.pickup} → ${state.dropoff}`;
   drawMap();
 
@@ -855,8 +855,48 @@ $("#classPick")?.addEventListener("click", e => {
   state.carClass = c.dataset.class;
   syncRoute();
 });
-$("#pickupSelect").addEventListener("change", e => { state.pickup = e.target.value; syncRoute(); });
-$("#dropoffSelect").addEventListener("change", e => { state.dropoff = e.target.value; syncRoute(); });
+$("#pickupSelect").addEventListener("change", e => { state.pickup = e.target.value.trim(); syncRoute(); });
+$("#dropoffSelect").addEventListener("change", e => { state.dropoff = e.target.value.trim(); syncRoute(); });
+$("#pickupSelect").addEventListener("input", e => { state.pickup = e.target.value.trim(); });
+$("#dropoffSelect").addEventListener("input", e => { state.dropoff = e.target.value.trim(); });
+let lastAddressInput = $("#pickupSelect");
+let addressSearchTimer = null;
+let addressSearchSequence = 0;
+["#pickupSelect", "#dropoffSelect"].forEach(selector => {
+  const input = $(selector);
+  input.addEventListener("focus", () => { lastAddressInput = input; });
+  input.addEventListener("input", () => {
+    lastAddressInput = input;
+    const query = input.value.trim();
+    if (input.id === "pickupSelect") state.pickup = query;
+    else state.dropoff = query;
+    const resultsBox = $("#addressSearchResults");
+    clearTimeout(addressSearchTimer);
+    if (query.length < 3) { resultsBox.innerHTML = ""; return; }
+    resultsBox.innerHTML = '<p class="muted">Searching Almaty addresses…</p>';
+    const sequence = ++addressSearchSequence;
+    addressSearchTimer = setTimeout(async () => {
+      try {
+        const data = await api("/api/address-search?q=" + encodeURIComponent(query));
+        if (sequence !== addressSearchSequence || lastAddressInput !== input || input.value.trim() !== query) return;
+        if (!data.results?.length) {
+          resultsBox.innerHTML = '<p class="muted">No matching addresses. Try adding a street number or district.</p>';
+          return;
+        }
+        resultsBox.innerHTML = data.results.map((r, i) => `<button type="button" class="address-result" data-address-index="${i}">${esc(r.name)}</button>`).join("");
+        resultsBox.querySelectorAll("[data-address-index]").forEach((el, i) => el.addEventListener("click", () => {
+          input.value = data.results[i].name;
+          if (input.id === "pickupSelect") state.pickup = data.results[i].name;
+          else state.dropoff = data.results[i].name;
+          resultsBox.innerHTML = "";
+          syncRoute();
+        }));
+      } catch (err) {
+        if (sequence === addressSearchSequence) resultsBox.innerHTML = `<p class="muted">${esc(err.message || "Address search unavailable")}</p>`;
+      }
+    }, 450);
+  });
+});
 $("#swapBtn").addEventListener("click", () => { [state.pickup, state.dropoff] = [state.dropoff, state.pickup]; syncRoute(); });
 
 /* =========================== SCHEDULED RIDES + FARE FORECAST (Student 2) =========================== */

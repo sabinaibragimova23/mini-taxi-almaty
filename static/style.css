@@ -1449,3 +1449,18 @@ tr.muted-row td { opacity: .55; }
 .gs-item mark { background: #ffe9a8; color: inherit; border-radius: 3px; padding: 0 1px; }
 .gs-empty { color: var(--muted); padding: 10px 4px; }
 [data-theme="dark"] .gs-item mark { background: #6b5317; }
+
+
+/* On-demand OpenStreetMap address search */
+.address-search-row { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin:10px 0 4px; }
+.address-search-row button { cursor:pointer; }
+.address-search-row button:disabled { opacity:.6; cursor:wait; }
+.address-search-results { display:grid; gap:6px; margin:6px 0 12px; }
+.address-result { width:100%; text-align:left; padding:10px 12px; border:1px solid var(--line, #ddd); border-radius:10px; background:var(--card, #fff); color:inherit; cursor:pointer; }
+.address-result:hover { border-color:var(--accent, #777); }
+
+/* Live OpenStreetMap address autocomplete */
+.address-search-row { margin-top: 6px; }
+.address-search-results { display: grid; gap: 6px; margin: 6px 0 12px; }
+.address-result { display: block; width: 100%; text-align: left; padding: 10px 12px; border: 1px solid var(--line, #d8dee8); border-radius: 9px; background: var(--card, #fff); color: inherit; cursor: pointer; }
+.address-result:hover, .address-result:focus { border-color: var(--accent, #4472C4); background: var(--blue-soft, #e6eefb); }
