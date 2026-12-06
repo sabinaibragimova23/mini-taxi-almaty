@@ -67,8 +67,7 @@ function renderClassPick(classes) {
     </button>`).join("");
 }
 
-const state = { when: "now", pickupAt: "", forecastDate: "", carClass: "economy", me: null, places: [], pickup: "", dropoff: "", table: "passengers", rideFilter: "", view: null, loginRole: "passenger", cond: null };
-
+const state = { when: "now", pickupAt: "", forecastDate: "", carClass: "economy", me: null, places: [], pickup: "", dropoff: "", table: "passengers", rideFilter: "", rideSearch: "", view: null, loginRole: "passenger", cond: null };
 /* =========================== ROLES & NAVIGATION =========================== */
 const ROLE_VIEWS = {
   passenger: [["book", "Book"], ["myrides", "My rides"]],
@@ -1575,10 +1574,14 @@ $("#priceRules").addEventListener("click", async e => {
 });
 
 async function loadDispatch() {
+  const queryParams = new URLSearchParams({ limit: "150" });
+  if (state.rideFilter) queryParams.set("status", state.rideFilter);
+  if (state.rideSearch.trim()) queryParams.set("q", state.rideSearch.trim());
+
   const [s, active, hist] = await Promise.all([
     api("/api/stats"),
     api("/api/rides?status=active"),
-    api("/api/rides?limit=150" + (state.rideFilter ? "&status=" + state.rideFilter : "")),
+    api("/api/rides?" + queryParams.toString()),
   ]);
   setCount(s.active_rides);
   $("#stats").innerHTML = `
@@ -1594,21 +1597,42 @@ async function loadDispatch() {
       <div class="ride-who"><span>Passenger: ${esc(r.passenger_name)}</span><span>Driver: ${esc(r.driver_name)} · ${plate(r.plate_number)}</span></div>
       <div class="ride-actions"><button class="btn danger small" data-act="cancel" data-id="${r.ride_id}">Cancel ride</button></div></div>`).join("")
     : `<div class="empty">No rides on the way right now.</div>`;
-  const list = hist.filter(r => !isActive(r) || state.rideFilter);
+
+  // Поле поиска над таблицей истории (создаётся один раз, чтобы не терять фокус при вводе)
+  let searchWrap = $("#rideSearchWrap");
+  if (!searchWrap) {
+    $("#historyTable").insertAdjacentHTML("beforebegin", `
+      <div id="rideSearchWrap" class="ride-search-wrap" style="margin: 12px 0 16px 20px; display: flex; gap: 10px; align-items: center;">
+        <input type="search" id="rideSearchInput" class="ride-search-input" placeholder="Search rides by passenger or driver name..." 
+               style="width: 320px; padding: 9px 14px; border-radius: 8px; font-size: 14px; outline: none;">
+        <button type="button" id="rideSearchClear" class="btn ghost small" hidden>Clear</button>
+      </div>
+    `);
+    let debounceTimer;
+    $("#rideSearchInput").addEventListener("input", e => {
+      state.rideSearch = e.target.value;
+      $("#rideSearchClear").hidden = !state.rideSearch;
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => loadDispatch(), 250);
+    });
+    $("#rideSearchClear").addEventListener("click", () => {
+      state.rideSearch = "";
+      $("#rideSearchInput").value = "";
+      $("#rideSearchClear").hidden = true;
+      loadDispatch();
+    });
+  }
+
+  const list = hist.filter(r => !isActive(r) || state.rideFilter || state.rideSearch.trim());
   $("#historyTable").innerHTML = `<thead><tr><th>#</th><th>Time</th><th>Passenger</th><th>Driver</th><th>Route</th><th>Price</th><th>Status</th><th>Payment</th><th>Rating</th><th>Feedback</th></tr></thead><tbody>${
     list.map(r => `<tr><td>${r.ride_id}</td><td>${esc(r.start_time)}</td><td>${esc(r.passenger_name)}</td><td>${esc(r.driver_name)}</td>
       <td class="wrap">${esc(r.pickup_address)} → ${esc(r.dropoff_address)}</td><td><b>${money(r.price)}</b></td><td>${badge(r.status)}</td>
       <td>${r.last_payment_status ? badge(r.last_payment_status) + ` <span class="muted">${LABEL_TXT[r.last_payment_method]}</span>` : "—"}</td>
       <td>${starsView(r.ride_rating)}</td>
       <td class="wrap">${feedbackTagsView(r.feedback_tags)}${r.ride_comment ? `<div>${esc(r.ride_comment)}</div>` : (!r.feedback_tags ? "—" : "")}</td>
-      </tr>`).join("")}</tbody>`;
+      </tr>`).join("")
+    || `<tr><td colspan="10" class="muted">No rides found${state.rideSearch ? ` for "${esc(state.rideSearch)}"` : ""}</td></tr>`}</tbody>`;
 }
-$("#rideFilter").addEventListener("click", e => {
-  const b = e.target.closest("button"); if (!b) return;
-  $$("#rideFilter button").forEach(x => x.classList.toggle("active", x === b));
-  state.rideFilter = b.dataset.s;
-  loadDispatch();
-});
 
 function setCount(n) {
   const pill = $("#tabs [data-count]");
