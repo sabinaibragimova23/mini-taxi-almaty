@@ -106,6 +106,25 @@ Table conditions {
   Note: 'Live conditions set by the admin or taken from the weather service. No foreign keys.'
 }
 
+Table trusted_contacts {
+  contact_id integer [pk, increment]
+  passenger_id integer [not null, ref: > passengers.passenger_id]
+  name text [not null, note: '1 to 40 characters']
+  phone text [not null, note: 'UNIQUE with passenger_id; up to 3 per passenger (app)']
+  created_at text [not null]
+}
+
+Table complaints {
+  complaint_id integer [pk, increment]
+  ride_id integer [not null, ref: > rides.ride_id]
+  passenger_id integer [not null, ref: > passengers.passenger_id]
+  category text [not null, note: 'sos / unsafe_driving / behavior / car / route / price / other']
+  message text [note: 'up to 1000 characters']
+  status text [not null, default: 'open', note: 'open / resolved']
+  created_at text [not null]
+  resolved_at text [note: 'set exactly when status = resolved']
+}
+
 Table saved_places {
   place_id integer [pk, increment]
   passenger_id integer [not null, ref: > passengers.passenger_id, note: 'ON DELETE CASCADE']

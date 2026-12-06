@@ -34,9 +34,9 @@ Live site: https://mini-taxi-almaty.onrender.com
 
 ## Database
 
-11 tables: PASSENGERS, DRIVERS, CARS, RIDES, PAYMENTS (the 5 main ones), RIDE_TIPS, DRIVER_SHIFTS, SCHEDULED_RIDES,
-FARE_RULES, CONDITIONS, SAVED_PLACES. All tables are in `schema.sql`. Changes to an existing `taxi.db` are in `migrations/`
-(001 to 013) and are applied automatically when the app starts. `docs/constraints_demo.sql` has 24 checks
+13 tables: PASSENGERS, DRIVERS, CARS, RIDES, PAYMENTS (the 5 main ones), RIDE_TIPS, DRIVER_SHIFTS, SCHEDULED_RIDES,
+FARE_RULES, CONDITIONS, SAVED_PLACES, TRUSTED_CONTACTS, COMPLAINTS. All tables are in `schema.sql`. Changes to an existing `taxi.db` are in `migrations/`
+(001 to 014) and are applied automatically when the app starts. `docs/constraints_demo.sql` has 24 checks
 that show the constraints working (run them in DB Browser for SQLite).
 
 ## Tests
@@ -134,7 +134,30 @@ An existing `taxi.db` is upgraded automatically on start (see `migrations/`).
 | POST | /api/rides/:id/pay | passenger / driver (own) | pay again by card / record cash |
 | GET/POST | /api/passengers, /api/drivers, /api/cars | admin | list / add |
 | GET | /api/rides, /api/payments, /api/stats | admin | all rides, payments, numbers |
+| GET / POST | /api/my/contacts, DELETE /api/my/contacts/:id | passenger | Safety Center: own trusted contacts (up to 3) |
+| POST | /api/rides/:id/share | passenger (own, active ride) | signed trip link `/track/<token>` for family, works 6 hours |
+| GET | /api/share/:token, /track/:token | everyone (no login) | shared trip: status, driver first name, car, plate, route. No phones, no price |
+| GET | /api/my/complaints, POST /api/rides/:id/complaints | passenger (own) | report a problem `{category, message}`; `category: "sos"` = SOS alert (active ride only, once) |
+| GET | /api/complaints?status=open, /api/trusted_contacts | admin | all complaints (open SOS first), all trusted contacts |
+| POST | /api/complaints/:id/resolve | admin | mark a complaint resolved |
 | GET | /api/reports/driver-earnings?month=YYYY-MM | admin | earnings report |
+
+## Safety Center and Almaty clock (migration 014)
+
+The passenger has a **Safety** tab (and a *Safety Center* button on the active ride):
+
+- **SOS / Emergency call**: first tap arms the button, the second tap (within 4 s) calls 112. During a ride it also
+  creates an SOS alert, which the admin sees first in the **Safety** tab (red row, counter on the tab, a message on any admin page).
+- **Share trip** and **real-time trip tracking**: a signed link `/track/<token>` (itsdangerous, 6 hours). Family opens it
+  without an account and sees the status, the car, the plate and the route; the page updates every 10 seconds.
+  Phone numbers and the price are never shown there. Send it by WhatsApp / SMS to a trusted contact in one tap.
+- **Emergency contacts**: up to 3 per passenger (table TRUSTED_CONTACTS, the same number only once).
+- **Driver and car**: name, rating, car, colour, class and the KZ plate to check before getting in.
+- **Report a problem**: category + text about any of your rides (table COMPLAINTS). The admin marks it resolved.
+
+The header shows the **current Almaty time**, taken from the `Asia/Almaty` time zone in the browser, so it is right from
+any country. The server uses the same Almaty time (UTC+5, `now_local()`) for rush hour, night fare and ride times.
+Tests: `test_safety.py`.
 
 ## Fare
 

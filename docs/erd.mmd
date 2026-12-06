@@ -1,4 +1,7 @@
 erDiagram
+    PASSENGERS ||--o{ TRUSTED_CONTACTS : "trusts"
+    PASSENGERS ||--o{ COMPLAINTS : "reports"
+    RIDES ||--o{ COMPLAINTS : "is reported in"
     PASSENGERS ||--o{ RIDES : "orders"
     DRIVERS ||--o{ CARS : "uses"
     DRIVERS ||--o{ RIDES : "drives"
@@ -103,4 +106,23 @@ erDiagram
         TEXT status "waiting, dispatched, cancelled, missed"
         INTEGER ride_id FK "to RIDES, UNIQUE, set when dispatched"
         TEXT created_at "NOT NULL"
+    }
+
+    TRUSTED_CONTACTS {
+        INTEGER contact_id PK
+        INTEGER passenger_id FK "to PASSENGERS"
+        TEXT name "NOT NULL, 1-40 chars"
+        TEXT phone "UNIQUE per passenger"
+        TEXT created_at "NOT NULL"
+    }
+
+    COMPLAINTS {
+        INTEGER complaint_id PK
+        INTEGER ride_id FK "to RIDES"
+        INTEGER passenger_id FK "to PASSENGERS"
+        TEXT category "sos, unsafe_driving, behavior, car, route, price, other"
+        TEXT message "up to 1000 chars"
+        TEXT status "open or resolved"
+        TEXT created_at "NOT NULL"
+        TEXT resolved_at "set when resolved"
     }

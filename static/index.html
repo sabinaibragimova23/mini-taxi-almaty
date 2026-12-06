@@ -38,10 +38,16 @@
       <option value="ru">RU</option>
       <option value="kz">KZ</option>
     </select>
+    <div class="head-tools">
+    <div class="almaty-clock" id="almatyClock" title="Almaty time (UTC+5)" aria-live="off">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <span class="clock-txt"><b id="clockTime">--:--</b><small>Almaty</small></span>
+    </div>
     <button type="button" class="theme-btn" id="themeBtn" aria-label="Switch dark / light theme" title="Dark / light theme">
       <svg class="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
       <svg class="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
     </button>
+    </div>
   </div>
   <svg class="ridge" viewBox="0 0 1440 120" preserveAspectRatio="none" aria-hidden="true">
     <path d="M0 120 L0 78 L90 52 L170 70 L260 30 L330 58 L420 18 L500 50 L580 36 L660 64 L760 22 L840 46 L930 8 L1010 44 L1100 30 L1180 60 L1270 26 L1360 52 L1440 40 L1440 120Z" fill="var(--blue)" opacity=".35"/>
@@ -167,6 +173,85 @@
     <div class="card table-wrap"><table class="data" id="pHistory"></table></div>
   </section>
 
+  <!-- ======================= PASSENGER: SAFETY CENTER (Student 4) ======================= -->
+  <section class="view" id="view-safety">
+    <div class="card safety-hero">
+      <div class="safety-hero-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/><path d="M9 12l2 2 4-4"/></svg>
+      </div>
+      <div>
+        <h1>Safety Center</h1>
+        <p class="muted">We're here to help keep you safe on every trip.</p>
+        <p class="safety-state" id="safetyState"></p>
+      </div>
+    </div>
+
+    <div class="sos-card card" id="sosCard">
+      <button type="button" class="sos-btn" id="sosBtn">
+        <span class="sos-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg></span>
+        <span><b>SOS / Emergency call</b><small>Tap to call 112 and alert MiniTaxi support</small></span>
+      </button>
+      <p class="sos-numbers">112 emergency · 102 police · 103 ambulance · 101 fire</p>
+    </div>
+
+    <div class="safety-grid">
+      <div class="card safety-item">
+        <h3><span class="si-ic">⇪</span>Share trip</h3>
+        <p class="muted">Send your trip details to family or friends. They open the link without an account.</p>
+        <div id="shareBox"></div>
+      </div>
+
+      <div class="card safety-item">
+        <h3><span class="si-ic">◎</span>Real-time trip tracking</h3>
+        <p class="muted">Your contacts follow the car on the map until the trip ends. The page updates every 10 seconds, the link works for 6 hours.</p>
+        <div id="trackBox"></div>
+      </div>
+
+      <div class="card safety-item">
+        <h3><span class="si-ic">✓</span>Driver and car</h3>
+        <p class="muted">Check the plate and the car before you get in.</p>
+        <div id="driverBox"></div>
+      </div>
+
+      <div class="card safety-item">
+        <h3><span class="si-ic">☎</span>Emergency contacts</h3>
+        <p class="muted">Up to 3 trusted people. You can send them your trip in one tap.</p>
+        <ul class="contact-list" id="contactList"></ul>
+        <form class="contact-form" id="contactForm" autocomplete="off">
+          <input type="text" name="name" maxlength="40" placeholder="Name, e.g. Mama" aria-label="Contact name" required>
+          <input type="tel" name="phone" placeholder="+7 701 555 20 11" aria-label="Contact phone" required>
+          <button class="btn primary small">Add</button>
+        </form>
+      </div>
+
+      <div class="card safety-item wide">
+        <h3><span class="si-ic">!</span>Report a problem</h3>
+        <p class="muted">Tell us what went wrong. The MiniTaxi team reads every report.</p>
+        <form class="complaint-form" id="complaintForm">
+          <label class="field"><span>Ride</span><select name="ride" id="complaintRide" required></select></label>
+          <label class="field"><span>What happened</span>
+            <select name="category" required>
+              <option value="unsafe_driving">Unsafe driving</option>
+              <option value="behavior">Driver behaviour</option>
+              <option value="car">Car is different or dirty</option>
+              <option value="route">Wrong route</option>
+              <option value="price">Price problem</option>
+              <option value="other">Other</option>
+            </select></label>
+          <label class="field wide"><span>Details</span><textarea name="message" maxlength="1000" rows="3" placeholder="Describe the problem in a few words" required></textarea></label>
+          <button class="btn primary">Send report</button>
+        </form>
+        <div class="my-complaints" id="myComplaints"></div>
+      </div>
+    </div>
+
+    <div class="card safety-commit">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/></svg>
+      <div><b>Our commitment to your safety</b>
+        <p class="muted">Every driver is checked, every ride is saved with the driver, the car and the route. SOS alerts go to the top of the admin's list.</p></div>
+    </div>
+  </section>
+
   <section class="view" id="view-orders">
     <div class="driver-head card" id="dHead"></div>
     <div id="dActive"></div>
@@ -202,6 +287,19 @@
     <div class="card table-wrap"><table class="data" id="historyTable"></table></div>
   </section>
 
+  <!-- ======================= ADMIN: SAFETY (complaints and SOS) ======================= -->
+  <section class="view" id="view-safetyadmin">
+    <div class="section-head">
+      <h2>Safety: complaints and SOS</h2>
+      <div class="seg" id="complaintFilter">
+        <button type="button" data-cf="open" class="active">Open</button>
+        <button type="button" data-cf="">All</button>
+      </div>
+    </div>
+    <div class="stats three" id="complaintStats"></div>
+    <div class="card table-wrap"><table class="data" id="complaintTable"></table></div>
+  </section>
+
   <section class="view" id="view-db">
     <div class="section-head">
       <h2>Tables</h2>
@@ -220,6 +318,8 @@
       <button data-t="saved_places">SAVED_PLACES</button>
       <button data-t="conditions">CONDITIONS</button>
       <button data-t="scheduled_rides">SCHEDULED_RIDES</button>
+      <button data-t="trusted_contacts">TRUSTED_CONTACTS</button>
+      <button data-t="complaints">COMPLAINTS</button>
     </div>
     <div class="db-grid">
       <div class="card table-wrap"><table class="data mono" id="dbTable"></table></div>

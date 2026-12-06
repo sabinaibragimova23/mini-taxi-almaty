@@ -80,14 +80,14 @@ function renderClassPick(classes) {
 const state = { when: "now", pickupAt: "", forecastDate: "", carClass: "economy", me: null, places: [], pickup: "", dropoff: "", table: "passengers", rideFilter: "", rideSearch: "", view: null, loginRole: "passenger", cond: null };
 /* =========================== ROLES & NAVIGATION =========================== */
 const ROLE_VIEWS = {
-  passenger: [["book", "Book"], ["myrides", "My rides"]],
+  passenger: [["book", "Book"], ["myrides", "My rides"], ["safety", "Safety"]],
   driver: [["orders", "My orders"], ["earnings", "Earnings"]],
-  admin: [["dispatch", "Dispatch"], ["prices", "Prices"], ["db", "Database"], ["reports", "Reports"], ["access", "Access & roles"]],
+  admin: [["dispatch", "Dispatch"], ["safetyadmin", "Safety"], ["prices", "Prices"], ["db", "Database"], ["reports", "Reports"], ["access", "Access & roles"]],
 };
 const ROLE_NAME = { passenger: "Passenger", driver: "Driver", admin: "Admin" };
 const LOADERS = {
   home: loadHome, login: loadLogin, book: loadBook, myrides: loadMyRides, orders: loadOrders, earnings: loadEarnings,
-  dispatch: loadDispatch, prices: loadPrices, db: loadTable, reports: loadReports, access: renderAccess,
+  dispatch: loadDispatch, safety: () => loadSafety(), safetyadmin: loadSafetyAdmin, prices: loadPrices, db: loadTable, reports: loadReports, access: renderAccess,
 };
 
 function renderShell() {
@@ -103,7 +103,7 @@ function renderShell() {
   $("#tabs").innerHTML = !me
     ? guestNav
     : views.map(([v, label]) =>
-        `<button data-view="${v}">${t(label)}${v === "myrides" || v === "orders" || v === "dispatch" ? ' <span class="pill" data-count hidden></span>' : ""}</button>`
+        `<button data-view="${v}">${v === "safety" || v === "safetyadmin" ? '<svg class="tab-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/></svg>' : ""}${t(label)}${v === "myrides" || v === "orders" || v === "dispatch" ? ' <span class="pill" data-count hidden></span>' : ""}${v === "safetyadmin" ? ' <span class="pill sos" data-safety-count hidden></span>' : ""}</button>`
       ).join("");
 
   $("#brandRole").textContent = me
@@ -689,6 +689,7 @@ showPenaltyModalIfNeeded(progress, r.ride_id);
     <div style="text-align: right; min-width: 230px;">
       <div class="eta" style="margin-bottom: 6px;">${isArrived ? "Driver is waiting for you" : `arrives in ~${currentEta} min`}</div>
       <div>${actionHtml}</div>
+      <button type="button" class="btn ghost small safety-link" data-go="safety">${t("Safety Center")}</button>
     </div>
   </div>`;
 
@@ -708,6 +709,7 @@ function tripBanner(r) {
     <div class="trip-side">
       <div class="eta">On the way to ${esc(r.dropoff_address)}</div>
       <div class="muted" style="font-size:12px">The driver finishes the ride at the drop-off. Price: <b>${money(r.price)}</b></div>
+      <button type="button" class="btn ghost small safety-link" data-go="safety">${t("Safety Center")}</button>
     </div>
   </div>`;
 }
@@ -1980,6 +1982,8 @@ const TABLES = {
   driver_shifts: { desc: "When each driver was online", cols: ["shift_id", "driver_id", "started_at", "ended_at"], pk: "shift_id", fk: { driver_id: "DRIVERS" }, why: "A driver is online while their shift has no ended_at. Only online drivers get orders." },
   ride_tips: { desc: "Tips from passengers", cols: ["tip_id", "ride_id", "amount", "created_at"], pk: "tip_id", fk: { ride_id: "RIDES" }, why: "A tip is optional and is kept apart from the ride price. One ride can have at most one tip (UNIQUE ride_id)." },
   conditions: { desc: "Traffic, accident and weather right now", cols: ["key", "value", "updated_at"], pk: "key", fk: {}, why: "Live city conditions that change the price and the trip time. Not linked to rides: a ride keeps the price saved at booking." },
+  trusted_contacts: { desc: "Passengers' emergency contacts", cols: ["contact_id", "passenger_id", "name", "phone", "created_at"], pk: "contact_id", fk: { passenger_id: "PASSENGERS" }, why: "Safety Center: a passenger has up to 3 trusted people (1:M). The same phone twice for one passenger is refused by a UNIQUE rule." },
+  complaints: { desc: "Complaints and SOS alerts", cols: ["complaint_id", "ride_id", "passenger_id", "category", "message", "status", "created_at", "resolved_at"], pk: "complaint_id", fk: { ride_id: "RIDES", passenger_id: "PASSENGERS" }, why: "Safety Center: a passenger reports a problem with one of their rides; SOS is an alert during a ride. A row is resolved exactly when resolved_at is set (CHECK)." },
   payments: { desc: "Payment for each ride", cols: ["payment_id", "ride_id", "amount", "method", "payment_status", "paid_at"], pk: "payment_id", fk: { ride_id: "RIDES" }, why: "Payment can fail or happen later, so it has its own record." },
 };
 
@@ -2071,7 +2075,7 @@ async function renderSide(t, count, editRow) {
     <div class="why">${m.why}</div>
     ${fks.length ? `<strong style="font-size:13px">Foreign keys</strong><ul class="fk-list">${fks.map(([c, to]) => `<li>${c} → ${to}</li>`).join("")}</ul>` : ""}
     ${form ? `<form id="addForm" class="${editing ? "editing" : ""}"><strong style="display:block;margin-top:14px;font-size:13px">${formTitle}</strong>${form}${formBtn}</form>`
-      : `<p class="muted" style="font-size:13px">${{rides: "Records are created when a passenger books a ride.", conditions: "The admin changes these in the Prices tab. Weather can also come from the internet.", fare_rules: "The admin changes prices in the Prices tab.", driver_shifts: "A shift starts when a driver presses Go online.", saved_places: "Passengers add these on the Book page.", scheduled_rides: "Passengers book these with Later on the Book page.", ride_tips: "A passenger adds a tip after a completed ride."}[t] || "Records are created when a driver completes a ride."}</p>`}`;
+      : `<p class="muted" style="font-size:13px">${{rides: "Records are created when a passenger books a ride.", conditions: "The admin changes these in the Prices tab. Weather can also come from the internet.", fare_rules: "The admin changes prices in the Prices tab.", driver_shifts: "A shift starts when a driver presses Go online.", saved_places: "Passengers add these on the Book page.", scheduled_rides: "Passengers book these with Later on the Book page.", ride_tips: "A passenger adds a tip after a completed ride.", trusted_contacts: "Passengers add these in the Safety Center.", complaints: "Passengers send these from the Safety Center (report or SOS)."}[t] || "Records are created when a driver completes a ride."}</p>`}`;
   if (editing) {                                     // fill the form with the record; password may stay empty
     const f = $("#addForm");
     for (const el of f.elements) {
@@ -2149,6 +2153,8 @@ const MATRIX = [
   ["SAVED_PLACES", "Own places: add, delete, see price and time", "No access", "Read all"],
   ["FARE_RULES", "Read active prices", "Read active prices", "Read all, change prices, switch extras on/off"],
   ["DRIVER_SHIFTS", "No access", "Own shifts: go online / offline", "Read all, hours report"],
+  ["TRUSTED_CONTACTS", "Own contacts: add, delete, send the trip", "No access", "Read all"],
+  ["COMPLAINTS", "Own rides: report a problem, SOS during a ride", "No access", "Read all, mark resolved (Safety tab)"],
   ["PAYMENTS", "Own rides: pay again by card", "Own rides: create payment (cash/card)", "Read all, reports"],
 ];
 const AREAS = [
@@ -2228,6 +2234,298 @@ $("#resetBtn").addEventListener("click", async () => {
   toast("Demo data restored");
   show(state.view);
 });
+
+/* =========================== ALMATY CLOCK (header) =========================== */
+/* Time zone Asia/Almaty, so the clock is right even when the site is opened from another country.
+   The server uses the same Almaty time (now_local in app.py) for rush hour, night fare and ride times. */
+const CLOCK_FMT = (() => {
+  try { return new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Almaty", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }); }
+  catch { return null; }
+})();
+function almatyNow() {
+  if (CLOCK_FMT) return CLOCK_FMT.format(new Date());
+  const d = new Date(Date.now() + 5 * 3600 * 1000);          // fallback: UTC+5
+  return d.toISOString().slice(11, 19);
+}
+function tickClock() {
+  const el = $("#clockTime");
+  if (el) el.textContent = almatyNow();
+  const box = $("#almatyClock");
+  if (box && !tickClock.titled) {
+    try {
+      box.title = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Almaty", weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date()) + " · Almaty time (UTC+5)";
+    } catch { /* keep the default title */ }
+    tickClock.titled = true;
+    setTimeout(() => { tickClock.titled = false; }, 60000);   // refresh the date once a minute
+  }
+}
+tickClock();
+setInterval(tickClock, 1000);
+
+/* =========================== PASSENGER: SAFETY CENTER (Student 4) =========================== */
+const COMPLAINT_TXT = { sos: "SOS", unsafe_driving: "Unsafe driving", behavior: "Driver behaviour", car: "Car problem", route: "Wrong route", price: "Price problem", other: "Other" };
+const safety = { ride: null, rides: [], share: null, contacts: [], sig: "", sosArmed: null };
+
+async function loadSafety(soft = false) {
+  const [rides, contacts] = await Promise.all([
+    api("/api/my/rides"),
+    soft ? Promise.resolve(safety.contacts) : api("/api/my/contacts"),
+  ]);
+  const active = rides.find(isActive) || null;
+  const sig = active ? active.ride_id + ":" + active.status : "none:" + rides.length;
+  if (soft && sig === safety.sig) return;            // nothing changed: keep what the passenger is typing
+  safety.sig = sig;
+  safety.rides = rides;
+  safety.contacts = contacts;
+  if (!active || (safety.share && safety.share.rideId !== active.ride_id)) safety.share = null;
+  safety.ride = active;
+  renderSafetyRide();
+  renderComplaintRides();
+  if (!soft) { renderContacts(); renderMyComplaints().catch(() => {}); }
+}
+
+function tripMessage() {
+  const r = safety.ride, s = safety.share;
+  return `I'm taking a MiniTaxi: ${r.pickup_address} → ${r.dropoff_address}. `
+    + `Driver ${r.driver_name.split(" ")[0]}, ${r.car_model}${r.car_color ? " (" + r.car_color + ")" : ""}, plate ${r.plate_number}.`
+    + (s ? ` Follow my trip live: ${s.url}` : "");
+}
+
+function renderSafetyRide() {
+  const r = safety.ride, s = safety.share;
+  $("#safetyState").innerHTML = r
+    ? `<span class="live"><i></i>${t("Ride")} #${r.ride_id} · ${t(LABEL_TXT[r.status])}</span> ${esc(r.pickup_address)} → ${esc(r.dropoff_address)}`
+    : `<span class="muted">${t("No active ride right now. Sharing and live tracking turn on when you book a taxi.")}</span>`;
+
+  if (!r) {
+    $("#shareBox").innerHTML = `<p class="safety-off">${t("Book a ride to share it.")}</p>`;
+    $("#trackBox").innerHTML = `<p class="safety-off">${t("Available during a ride.")}</p>`;
+  } else if (!s) {
+    $("#shareBox").innerHTML = `<button type="button" class="btn primary" data-safety="share">${t("Create trip link")}</button>`;
+    $("#trackBox").innerHTML = `<button type="button" class="btn ghost" data-safety="share">${t("Turn on live tracking")}</button>`;
+  } else {
+    const wa = c => "https://wa.me/" + c.phone.replace(/\D/g, "") + "?text=" + encodeURIComponent(tripMessage());
+    const sms = c => "sms:+" + c.phone.replace(/\D/g, "") + "?body=" + encodeURIComponent(tripMessage());
+    $("#shareBox").innerHTML = `
+      <div class="share-link"><input type="text" readonly value="${esc(s.url)}" aria-label="Trip link" id="shareUrl">
+        <button type="button" class="btn dark small" data-safety="copy">${t("Copy")}</button></div>
+      <div class="share-actions">
+        ${navigator.share ? `<button type="button" class="btn ghost small" data-safety="native">${t("Share…")}</button>` : ""}
+        ${safety.contacts.map(c => `<a class="btn ghost small" target="_blank" rel="noopener" href="${wa(c)}">WhatsApp: ${esc(c.name)}</a>
+          <a class="btn ghost small" href="${sms(c)}">SMS: ${esc(c.name)}</a>`).join("")}
+      </div>
+      ${safety.contacts.length ? "" : `<p class="muted small-note">${t("Add emergency contacts to send the trip in one tap.")}</p>`}`;
+    $("#trackBox").innerHTML = `<a class="btn primary" href="${esc(s.url)}" target="_blank" rel="noopener">${t("Open live tracking")}</a>
+`;
+  }
+
+  const d = r || safety.rides.find(x => x.status === "completed");
+  $("#driverBox").innerHTML = !d ? `<p class="safety-off">${t("You have no rides yet.")}</p>` : `
+    ${r ? "" : `<p class="muted small-note">${t("Your last ride")} (#${d.ride_id})</p>`}
+    <div class="driver-check">
+      <div class="dc-avatar">${esc(d.driver_name.slice(0, 1))}</div>
+      <div><b>${esc(d.driver_name)}</b> <span class="stars">★ ${Number(d.driver_rating).toFixed(1)}</span>
+        <div class="muted">${esc(d.car_model)}${d.car_color ? ", " + esc(d.car_color) : ""} · ${t((CLASS_INFO[d.car_class] || {}).name || d.car_class)}</div></div>
+    </div>
+    <div class="dc-plate">${plate(d.plate_number)}</div>
+    ${r && r.driver_phone ? `<a class="btn ghost small" href="tel:${esc(r.driver_phone.replace(/\s/g, ""))}">${t("Call driver")}</a>` : ""}`;
+}
+
+function renderContacts() {
+  const list = safety.contacts;
+  $("#contactList").innerHTML = list.length
+    ? list.map(c => `<li><span class="ct-av">${esc(c.name.slice(0, 1))}</span><span><b>${esc(c.name)}</b><small>${esc(c.phone)}</small></span>
+        <button type="button" class="btn ghost small" data-del-contact="${c.contact_id}" aria-label="Delete ${esc(c.name)}">${t("Delete")}</button></li>`).join("")
+    : `<li class="empty muted">${t("No contacts yet.")}</li>`;
+  $("#contactForm").hidden = list.length >= 3;
+}
+
+function renderComplaintRides() {
+  const sel = $("#complaintRide"), keep = sel.value;
+  const rides = safety.rides.slice(0, 15);
+  sel.innerHTML = rides.length
+    ? rides.map(r => `<option value="${r.ride_id}">#${r.ride_id} · ${esc(String(r.start_time).slice(0, 16))} · ${esc(r.pickup_address)} → ${esc(r.dropoff_address)}</option>`).join("")
+    : `<option value="">${t("You have no rides yet.")}</option>`;
+  if (keep && rides.some(r => String(r.ride_id) === keep)) sel.value = keep;
+  $("#complaintForm button").disabled = !rides.length;
+}
+
+async function renderMyComplaints() {
+  const list = await api("/api/my/complaints");
+  $("#myComplaints").innerHTML = !list.length ? "" : `<h4>${t("My reports")}</h4>` + list.map(c => `
+    <div class="complaint-row ${c.category}">
+      <span class="cat-badge ${c.category}">${t(COMPLAINT_TXT[c.category])}</span>
+      <span class="muted">#${c.ride_id} · ${esc(c.created_at)}</span>
+      <span class="badge ${c.status === "open" ? "requested" : "completed"}">${t(c.status === "open" ? "open" : "resolved")}</span>
+      ${c.message ? `<p>${esc(c.message)}</p>` : ""}
+    </div>`).join("");
+}
+
+async function createShare() {
+  const r = safety.ride;
+  if (!r) return;
+  const s = await api(`/api/rides/${r.ride_id}/share`, { method: "POST" });
+  safety.share = { rideId: r.ride_id, ...s };
+  renderSafetyRide();
+  toast(t("Trip link is ready"));
+}
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch {
+    const i = $("#shareUrl");
+    if (!i) return false;
+    i.select();
+    try { return document.execCommand("copy"); } catch { return false; }
+  }
+}
+
+function callNumber(num) {
+  const a = document.createElement("a");
+  a.href = "tel:" + num;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+document.addEventListener("click", async e => {
+  const go = e.target.closest("[data-go]");
+  if (go) { show(go.dataset.go); return; }
+
+  const b = e.target.closest("[data-safety]");
+  if (b) {
+    try {
+      if (b.dataset.safety === "share") await createShare();
+      if (b.dataset.safety === "copy") toast(await copyText(safety.share.url) ? t("Link copied") : t("Select the link and copy it"));
+      if (b.dataset.safety === "native") await navigator.share({ title: "MiniTaxi trip", text: tripMessage(), url: safety.share.url }).catch(() => {});
+    } catch (err) { toast(err.message, true); }
+    return;
+  }
+
+  const del = e.target.closest("[data-del-contact]");
+  if (del) {
+    try {
+      await api("/api/my/contacts/" + del.dataset.delContact, { method: "DELETE" });
+      safety.contacts = await api("/api/my/contacts");
+      renderContacts(); renderSafetyRide();
+    } catch (err) { toast(err.message, true); }
+  }
+});
+
+/* SOS: the first tap arms the button, the second tap (within 4 s) calls 112.
+   During a ride it also sends an SOS alert to the admin with the ride, driver and car. */
+$("#sosBtn").addEventListener("click", async () => {
+  const btn = $("#sosBtn");
+  if (!safety.sosArmed) {
+    btn.classList.add("armed");
+    btn.querySelector("b").textContent = t("Tap again to call 112");
+    safety.sosArmed = setTimeout(() => {
+      safety.sosArmed = null;
+      btn.classList.remove("armed");
+      btn.querySelector("b").textContent = t("SOS / Emergency call");
+    }, 4000);
+    return;
+  }
+  clearTimeout(safety.sosArmed);
+  safety.sosArmed = null;
+  btn.classList.remove("armed");
+  btn.querySelector("b").textContent = t("SOS / Emergency call");
+  if (safety.ride) {
+    try {
+      await api(`/api/rides/${safety.ride.ride_id}/complaints`, { method: "POST", body: { category: "sos", message: "SOS button pressed" } });
+      toast(t("SOS sent to MiniTaxi support. Calling 112…"), true);
+      renderMyComplaints().catch(() => {});
+    } catch (err) { toast(err.message, true); }
+  }
+  callNumber("112");
+});
+
+$("#contactForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    await api("/api/my/contacts", { method: "POST", body: { name: f.name.value, phone: f.phone.value } });
+    f.reset();
+    safety.contacts = await api("/api/my/contacts");
+    renderContacts(); renderSafetyRide();
+    toast(t("Contact added"));
+  } catch (err) { toast(err.message, true); }
+});
+
+$("#complaintForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    await api(`/api/rides/${f.ride.value}/complaints`, { method: "POST", body: { category: f.category.value, message: f.message.value } });
+    f.message.value = "";
+    toast(t("Thank you. Your report was sent"));
+    renderMyComplaints().catch(() => {});
+  } catch (err) { toast(err.message, true); }
+});
+
+/* =========================== ADMIN: SAFETY (complaints and SOS) =========================== */
+state.complaintFilter = "open";
+let knownSos = null;            // ids of open SOS alerts the admin has already seen
+
+function updateSafetyPill(open) {
+  const pill = $("#tabs [data-safety-count]");
+  if (pill) { pill.textContent = open.length; pill.hidden = !open.length; }
+  const sos = open.filter(c => c.category === "sos");
+  if (knownSos) {
+    const fresh = sos.filter(c => !knownSos.has(c.complaint_id));
+    if (fresh.length) toast(`SOS: ${fresh[0].passenger_name}, ride #${fresh[0].ride_id} (${fresh[0].plate_number})`, true);
+  }
+  knownSos = new Set(sos.map(c => c.complaint_id));
+}
+
+async function loadSafetyAdmin() {
+  const all = await api("/api/complaints");
+  const open = all.filter(c => c.status === "open");
+  updateSafetyPill(open);
+  $$("#complaintFilter button").forEach(b => b.classList.toggle("active", b.dataset.cf === state.complaintFilter));
+  $("#complaintStats").innerHTML = `
+    <div class="stat ${open.some(c => c.category === "sos") ? "accent sos-stat" : ""}"><span>${t("Open SOS alerts")}</span><b>${open.filter(c => c.category === "sos").length}</b></div>
+    <div class="stat"><span>${t("Open complaints")}</span><b>${open.length}</b></div>
+    <div class="stat"><span>${t("Resolved")}</span><b>${all.length - open.length}</b></div>`;
+  const list = state.complaintFilter ? all.filter(c => c.status === state.complaintFilter) : all;
+  $("#complaintTable").innerHTML = `<thead><tr><th>#</th><th>${t("When")}</th><th>${t("Type")}</th><th>${t("Passenger")}</th><th>${t("Ride")}</th><th>${t("Details")}</th><th>${t("Status")}</th><th></th></tr></thead><tbody>${
+    list.length ? list.map(c => `<tr class="${c.category === "sos" && c.status === "open" ? "sos-row" : ""}">
+      <td>${c.complaint_id}</td>
+      <td>${esc(c.created_at)}</td>
+      <td><span class="cat-badge ${c.category}">${t(COMPLAINT_TXT[c.category])}</span></td>
+      <td><b>${esc(c.passenger_name)}</b><br><a href="tel:${esc(String(c.passenger_phone).replace(/\s/g, ""))}">${esc(c.passenger_phone)}</a></td>
+      <td>#${c.ride_id} ${badge(c.ride_status)}<br><span class="muted">${esc(c.pickup_address)} → ${esc(c.dropoff_address)}</span><br>${esc(c.driver_name)} ${plate(c.plate_number)}</td>
+      <td class="wrap">${esc(c.message) || '<span class="muted">—</span>'}</td>
+      <td><span class="badge ${c.status === "open" ? "requested" : "completed"}">${t(c.status)}</span>${c.resolved_at ? `<br><span class="muted">${esc(c.resolved_at)}</span>` : ""}</td>
+      <td>${c.status === "open" ? `<button type="button" class="btn primary small" data-resolve="${c.complaint_id}">${t("Mark resolved")}</button>` : ""}</td>
+    </tr>`).join("") : `<tr><td colspan="8" class="muted">${t("No complaints here.")}</td></tr>`}</tbody>`;
+}
+
+$("#complaintFilter").addEventListener("click", e => {
+  const b = e.target.closest("[data-cf]");
+  if (!b) return;
+  state.complaintFilter = b.dataset.cf;
+  loadSafetyAdmin().catch(err => toast(err.message, true));
+});
+$("#complaintTable").addEventListener("click", async e => {
+  const b = e.target.closest("[data-resolve]");
+  if (!b) return;
+  try {
+    await api(`/api/complaints/${b.dataset.resolve}/resolve`, { method: "POST" });
+    toast(t("Marked as resolved"));
+    loadSafetyAdmin();
+  } catch (err) { toast(err.message, true); }
+});
+
+/* every 5 s: the passenger's Safety page follows the ride, the admin gets new SOS alerts on any page */
+setInterval(() => {
+  if (document.hidden || !state.me) return;
+  if (state.view === "safety") loadSafety(true).catch(() => {});
+  if (state.me.role === "admin") {
+    if (state.view === "safetyadmin") loadSafetyAdmin().catch(() => {});
+    else api("/api/complaints?status=open").then(updateSafetyPill).catch(() => {});
+  }
+}, 5000);
 
 (async function init() {
   if (store.get()) {
