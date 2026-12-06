@@ -429,6 +429,7 @@ def init_db(force=False):
     # migration 013 (scheduled_rides) is a new table: schema.sql creates it with CREATE TABLE IF NOT EXISTS
     seed_schedule(con)
     insert_default_fares(con)       # adds the class prices to an old database
+    insert_default_promos(con)      # migration 015: starting promo codes (tables come from schema.sql)
     con.commit()
     con.close()
 
@@ -902,6 +903,18 @@ def api_quote():
             q["price"] = original_price - discount_amount
             q["discount_amount"] = discount_amount
 
+        # promo code (Student 4): only for a ride now, and only for a passenger
+        code = (b.get("promo_code") or "").strip()
+        if code and not when and g.user["role"] == "passenger":
+            try:
+                promo, pd = promo_discount(db_conn, passenger_id, code, q["price"])
+                q["price"] -= pd
+                q["promo"] = {"code": promo["code"], "discount": pd, "label": promo_label(promo)}
+            except ValueError as e:
+                q["promo_error"] = str(e)
+        elif code and when:
+            q["promo_error"] = "Promo codes work for a ride now, not for a ride booked for later"
+
         return jsonify(q)
     except ValueError as e:
         return bad(str(e))
@@ -1329,6 +1342,222 @@ def list_trusted_contacts():
     return jsonify(rows(get_db().execute("SELECT * FROM trusted_contacts ORDER BY contact_id DESC")))
 
 
+# ---------------------------------------------------------------------------
+# Electronic receipts and promo codes for students (migration 015, Student 4)
+# ---------------------------------------------------------------------------
+# A student code works only for a passenger whose email is a university email. Simplified check for the
+# project: the email domain. (A real service would send a confirmation link to that email.)
+STUDENT_DOMAINS = ("kbtu.kz", "edu.kz", "satbayev.university", "kaznu.kz", "enu.kz", "kimep.kz", "aues.kz", "narxoz.kz")
+MIN_PRICE_AFTER_PROMO = 200      # a promo code never makes a ride cheaper than 200 ₸
+DEFAULT_PROMOS = [
+    # code, description, kind, amount, max_discount, students_only, uses_per_passenger, valid_until
+    ("STUDENT20", "20% off for students, up to 1,000 ₸, 10 rides", "percent", 20, 1000, 1, 10, "2027-06-30"),
+    ("STUDENTFIRST", "Half price on your first student ride, up to 1,500 ₸", "percent", 50, 1500, 1, 1, "2027-06-30"),
+    ("WELCOME300", "300 ₸ off one ride for every new passenger", "fixed", 300, None, 0, 1, None),
+]
+
+
+def insert_default_promos(con):
+    con.executemany("""INSERT OR IGNORE INTO promo_codes(code, description, kind, amount, max_discount, students_only,
+                                                          uses_per_passenger, valid_until, created_at)
+                       VALUES (?,?,?,?,?,?,?,?,?)""",
+                    [p + (now_local().strftime("%Y-%m-%d %H:%M"),) for p in DEFAULT_PROMOS])
+
+
+def is_student_email(email):
+    domain = (email or "").strip().lower().rsplit("@", 1)[-1] if "@" in (email or "") else ""
+    return any(domain == d or domain.endswith("." + d) for d in STUDENT_DOMAINS)
+
+
+def promo_uses(db, pid, code):
+    """Uses of a code by a passenger; a cancelled ride gives the use back."""
+    return db.execute("""SELECT COUNT(*) FROM promo_redemptions p JOIN rides r ON r.ride_id = p.ride_id
+                         WHERE p.passenger_id=? AND p.code=? AND r.status <> 'cancelled'""", (pid, code)).fetchone()[0]
+
+
+def promo_discount(db, pid, code, price):
+    """Check a promo code for this passenger and price. Returns (code row, discount in ₸) or raises ValueError."""
+    code = (code or "").strip().upper()
+    row = db.execute("SELECT * FROM promo_codes WHERE code=?", (code,)).fetchone()
+    if not row or not row["active"]:
+        raise ValueError(f'Promo code "{code}" does not exist or is switched off')
+    if row["valid_until"] and now_local().strftime("%Y-%m-%d") > row["valid_until"]:
+        raise ValueError(f'Promo code "{code}" has expired')
+    if row["students_only"]:
+        email = db.execute("SELECT email FROM passengers WHERE passenger_id=?", (pid,)).fetchone()["email"]
+        if not is_student_email(email):
+            raise ValueError("This code is for students: sign up with your university email (for example @kbtu.kz)")
+    if promo_uses(db, pid, code) >= row["uses_per_passenger"]:
+        raise ValueError(f'You have already used promo code "{code}"'
+                         + (f' {row["uses_per_passenger"]} times' if row["uses_per_passenger"] > 1 else ""))
+    if row["kind"] == "percent":
+        d = price * row["amount"] / 100
+        if row["max_discount"]:
+            d = min(d, row["max_discount"])
+    else:
+        d = row["amount"]
+    d = min(int(round(d / 10.0)) * 10, price - MIN_PRICE_AFTER_PROMO)
+    if d <= 0:
+        raise ValueError(f"This ride is too cheap for a promo code (the price stays at least {MIN_PRICE_AFTER_PROMO} ₸)")
+    return row, d
+
+
+def promo_label(row):
+    off = f"-{row['amount']}%" if row["kind"] == "percent" else f"-{row['amount']} ₸"
+    return f"Promo code {row['code']} ({off}{', student' if row['students_only'] else ''})"
+
+
+def save_price_lines(db, ride_id, lines):
+    db.executemany("INSERT INTO ride_price_lines(ride_id, position, rule, label, kzt) VALUES (?,?,?,?,?)",
+                   [(ride_id, i, l.get("rule"), l["label"], int(l["kzt"])) for i, l in enumerate(lines, start=1)])
+
+
+@app.get("/api/my/promos")
+@require("passenger")
+def my_promos():
+    """Promo codes the passenger can see: active ones, with uses left and whether they work for this account."""
+    db, pid = get_db(), g.user["id"]
+    student = is_student_email(db.execute("SELECT email FROM passengers WHERE passenger_id=?", (pid,)).fetchone()["email"])
+    today = now_local().strftime("%Y-%m-%d")
+    out = []
+    for r in rows(db.execute("SELECT * FROM promo_codes WHERE active=1 ORDER BY students_only DESC, code")):
+        if r["valid_until"] and today > r["valid_until"]:
+            continue
+        left = r["uses_per_passenger"] - promo_uses(db, pid, r["code"])
+        out.append({"code": r["code"], "description": r["description"], "students_only": bool(r["students_only"]),
+                    "uses_left": max(0, left), "valid_until": r["valid_until"],
+                    "available": left > 0 and (student or not r["students_only"])})
+    return jsonify({"student": student, "promos": out})
+
+
+
+@app.get("/api/rides/<int:ride_id>/receipt")
+@require("passenger", "driver", "admin")
+def ride_receipt(ride_id):
+    """Electronic receipt of a finished ride: every line of the price saved at booking, discounts, payment, tip."""
+    ride, err = load_owned_ride(ride_id)
+    if err:
+        return err
+    if ride["status"] != "completed":
+        return bad("A receipt is ready when the ride is completed", 409)
+    db = get_db()
+    r = db.execute(RIDE_SELECT + " WHERE r.ride_id=?", (ride_id,)).fetchone()
+    lines = rows(db.execute("SELECT rule, label, kzt FROM ride_price_lines WHERE ride_id=? ORDER BY position", (ride_id,)))
+    recalculated = False
+    if not lines:
+        # a ride booked before receipts existed: rebuild the breakdown with the rules of its time
+        recalculated = True
+        try:
+            q = quote(r["pickup_address"], r["dropoff_address"], when=parse_local(r["start_time"]),
+                      rules=load_fare_rules(db), car_class=r["car_class"] or "economy")
+            lines = q["lines"]
+        except ValueError:
+            lines = []
+        diff = r["price"] - sum(l["kzt"] for l in lines)
+        if diff:
+            lines.append({"rule": None, "label": "Traffic, weather and other charges at booking time", "kzt": diff})
+    discounts = [l for l in lines if l.get("rule") in ("loyalty", "promo")]
+    charges = [l for l in lines if l.get("rule") not in ("loyalty", "promo")]   # "Rounded to 10 ₸" can be negative
+    pay = db.execute("SELECT method, payment_status, paid_at, amount FROM payments WHERE ride_id=? ORDER BY payment_id DESC LIMIT 1",
+                     (ride_id,)).fetchone()
+    tip = db.execute("SELECT amount FROM ride_tips WHERE ride_id=?", (ride_id,)).fetchone()
+    promo = db.execute("SELECT code, discount FROM promo_redemptions WHERE ride_id=?", (ride_id,)).fetchone()
+    pickup, dropoff = PLACE_BY_NAME.get(r["pickup_address"]), PLACE_BY_NAME.get(r["dropoff_address"])
+    km = round(haversine_km(pickup, dropoff) * ROAD_FACTOR, 1) if pickup and dropoff else None
+    minutes = None
+    if r["trip_started_at"] and r["trip_finished_at"]:
+        a, b = parse_local(r["trip_started_at"]), parse_local(r["trip_finished_at"])
+        if a and b:
+            minutes = max(1, int((b - a).total_seconds() // 60))
+    return jsonify({
+        "receipt_no": f"MT-{str(r['start_time'])[:4]}-{ride_id:06d}",
+        "issued_at": (r["trip_finished_at"] or (pay["paid_at"] if pay else None) or r["start_time"]),
+        "ride_id": ride_id, "pickup": r["pickup_address"], "dropoff": r["dropoff_address"],
+        "booked_at": r["start_time"], "trip_started_at": r["trip_started_at"], "trip_finished_at": r["trip_finished_at"],
+        "distance_km": km, "trip_minutes": minutes,
+        "passenger": r["passenger_name"], "driver": r["driver_name"],
+        "car": {"model": r["car_model"], "color": r["car_color"], "plate": r["plate_number"],
+                "class": CAR_CLASSES.get(r["car_class"] or "economy", {}).get("name", r["car_class"])},
+        "lines": charges, "discounts": discounts,
+        "subtotal": sum(l["kzt"] for l in charges), "discount_total": -sum(l["kzt"] for l in discounts),
+        "fare": r["price"], "promo_code": promo["code"] if promo else None,
+        "tip": tip["amount"] if tip else 0,
+        "total_paid": r["price"] + (tip["amount"] if tip else 0),
+        "payment": {"method": pay["method"], "status": pay["payment_status"], "paid_at": pay["paid_at"]} if pay else None,
+        "recalculated": recalculated,
+        "company": "MiniTaxi Almaty (student project)", "currency": "KZT",
+    })
+
+
+# admin: promo codes
+@app.get("/api/promo_codes")
+@require("admin")
+def list_promo_codes():
+    return jsonify(rows(get_db().execute("""
+        SELECT c.*, (SELECT COUNT(*) FROM promo_redemptions p JOIN rides r ON r.ride_id=p.ride_id
+                     WHERE p.code=c.code AND r.status <> 'cancelled') AS used,
+               (SELECT COALESCE(SUM(p.discount),0) FROM promo_redemptions p JOIN rides r ON r.ride_id=p.ride_id
+                     WHERE p.code=c.code AND r.status <> 'cancelled') AS given_kzt
+        FROM promo_codes c ORDER BY c.active DESC, c.code""")))
+
+
+@app.post("/api/promo_codes")
+@require("admin")
+def add_promo_code():
+    b, db = body(), get_db()
+    code = (b.get("code") or "").strip().upper()
+    kind = b.get("kind")
+    try:
+        amount = int(b.get("amount"))
+        max_discount = int(b["max_discount"]) if b.get("max_discount") not in (None, "", 0, "0") else None
+        uses = int(b.get("uses_per_passenger") or 1)
+    except (TypeError, ValueError):
+        return bad("Amount, cap and uses must be whole numbers")
+    if not re.fullmatch(r"[A-Z0-9]{3,20}", code):
+        return bad("Code: 3 to 20 Latin letters or digits, e.g. KBTU30")
+    if kind not in ("percent", "fixed"):
+        return bad("Kind must be percent or fixed")
+    if amount <= 0 or (kind == "percent" and amount > 90):
+        return bad("Percent must be 1 to 90, a fixed amount more than 0")
+    if uses < 1 or (max_discount is not None and max_discount <= 0):
+        return bad("Uses must be 1 or more, the cap more than 0")
+    valid_until = (b.get("valid_until") or "").strip() or None
+    if valid_until and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", valid_until):
+        return bad("Valid until must be a date YYYY-MM-DD")
+    desc = (b.get("description") or "").strip() or (f"{amount}% off" if kind == "percent" else f"{amount} ₸ off")
+    try:
+        db.execute("""INSERT INTO promo_codes(code, description, kind, amount, max_discount, students_only,
+                                              uses_per_passenger, valid_until, created_at) VALUES (?,?,?,?,?,?,?,?,?)""",
+                   (code, desc[:120], kind, amount, max_discount, 1 if b.get("students_only") else 0, uses, valid_until, now_str()))
+        db.commit()
+    except sqlite3.IntegrityError:
+        return bad(f'Code "{code}" already exists', 409)
+    return jsonify({"code": code}), 201
+
+
+@app.post("/api/promo_codes/<code>/toggle")
+@require("admin")
+def toggle_promo_code(code):
+    db = get_db()
+    cur = db.execute("UPDATE promo_codes SET active = 1 - active WHERE code=?", (code.upper(),))
+    db.commit()
+    if cur.rowcount == 0:
+        return bad("Promo code not found", 404)
+    return jsonify(dict(db.execute("SELECT code, active FROM promo_codes WHERE code=?", (code.upper(),)).fetchone()))
+
+
+@app.get("/api/promo_redemptions")
+@require("admin")
+def list_promo_redemptions():
+    return jsonify(rows(get_db().execute("SELECT * FROM promo_redemptions ORDER BY redemption_id DESC")))
+
+
+@app.get("/api/ride_price_lines")
+@require("admin")
+def list_ride_price_lines():
+    return jsonify(rows(get_db().execute("SELECT * FROM ride_price_lines ORDER BY ride_id DESC, position LIMIT 400")))
+
+
 @app.get("/api/my/rides")
 @require("passenger")
 def my_rides():
@@ -1542,26 +1771,46 @@ def book_ride():
     eco_only = bool(b.get("eco_only", False))
     
     try:
-        q = quote(b.get("pickup"), b.get("dropoff"), conditions=current_conditions(db), car_class=car_class)
+        quote(b.get("pickup"), b.get("dropoff"), car_class=car_class)      # check the route first
     except ValueError as e:
         return bad(str(e))
-    
-    # 10th ride loyalty discount: the same 5% the passenger saw in the quote
-    done = db.execute("SELECT COUNT(*) FROM rides WHERE passenger_id=? AND status='completed'", (pid,)).fetchone()[0]
-    if done > 0 and done % 10 == 0:
-        q["price"] -= round(q["price"] * 0.05)
-        
+
     pick = pick_driver(db, car_class, eco_only=eco_only)
     if not pick:
         if car_class != "economy":
             return bad(f"No free {CAR_CLASSES[car_class]['name']} cars right now. Try another class "
                        "or try again in a few minutes.", 409)
         return bad("All drivers are busy or offline right now. Please try again in a few minutes.", 409)
-        
+    # the Eco surcharge is charged only when an eco car was really found (otherwise the fallback car is regular)
+    eco_car = eco_only and bool(db.execute("SELECT is_eco FROM cars WHERE car_id=?", (pick["car_id"],)).fetchone()["is_eco"])
+    q = quote(b.get("pickup"), b.get("dropoff"), conditions=current_conditions(db), car_class=car_class, eco_only=eco_car)
+    lines = list(q["lines"])            # saved for the electronic receipt
+
+    # 10th ride loyalty discount: the same 5% the passenger saw in the quote
+    done = db.execute("SELECT COUNT(*) FROM rides WHERE passenger_id=? AND status='completed'", (pid,)).fetchone()[0]
+    if done > 0 and done % 10 == 0:
+        d = round(q["price"] * 0.05)
+        q["price"] -= d
+        lines.append({"rule": "loyalty", "label": "10th ride loyalty discount 5%", "kzt": -d})
+
+    promo = None
+    if (b.get("promo_code") or "").strip():
+        try:
+            promo, pd = promo_discount(db, pid, b["promo_code"], q["price"])
+        except ValueError as e:
+            return bad(str(e))
+        q["price"] -= pd
+        lines.append({"rule": "promo", "label": promo_label(promo), "kzt": -pd})
+        q["promo"] = {"code": promo["code"], "discount": pd}
+
     cur = db.execute("""INSERT INTO rides(passenger_id, driver_id, car_id, pickup_address, dropoff_address,
                                           start_time, status, price)
                         VALUES (?,?,?,?,?,?, 'requested', ?)""",
                      (pid, pick["driver_id"], pick["car_id"], b["pickup"], b["dropoff"], now_str(), q["price"]))
+    save_price_lines(db, cur.lastrowid, lines)
+    if promo:
+        db.execute("INSERT INTO promo_redemptions(code, passenger_id, ride_id, discount, created_at) VALUES (?,?,?,?,?)",
+                   (promo["code"], pid, cur.lastrowid, q["promo"]["discount"], now_str()))
     db.commit()
     ride = db.execute(RIDE_SELECT + " WHERE r.ride_id=?", (cur.lastrowid,)).fetchone()
     return jsonify({**dict(ride), "quote": q}), 201

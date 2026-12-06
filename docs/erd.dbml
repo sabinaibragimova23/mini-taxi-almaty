@@ -106,6 +106,37 @@ Table conditions {
   Note: 'Live conditions set by the admin or taken from the weather service. No foreign keys.'
 }
 
+Table ride_price_lines {
+  line_id integer [pk, increment]
+  ride_id integer [not null, ref: > rides.ride_id]
+  position integer [not null, note: 'UNIQUE with ride_id']
+  rule text [note: 'fare rule key, loyalty, promo or null']
+  label text [not null]
+  kzt integer [not null, note: 'a discount is negative; the lines add up to rides.price']
+}
+
+Table promo_codes {
+  code text [pk, note: 'upper case, 3 to 20 characters']
+  description text [not null]
+  kind text [not null, note: 'percent / fixed (percent at most 90)']
+  amount integer [not null]
+  max_discount integer [note: 'cap for a percent code']
+  students_only integer [not null, default: 0]
+  uses_per_passenger integer [not null, default: 1]
+  valid_until text
+  active integer [not null, default: 1]
+  created_at text [not null]
+}
+
+Table promo_redemptions {
+  redemption_id integer [pk, increment]
+  code text [not null, ref: > promo_codes.code]
+  passenger_id integer [not null, ref: > passengers.passenger_id]
+  ride_id integer [not null, unique, ref: - rides.ride_id, note: 'one code per ride']
+  discount integer [not null]
+  created_at text [not null]
+}
+
 Table trusted_contacts {
   contact_id integer [pk, increment]
   passenger_id integer [not null, ref: > passengers.passenger_id]

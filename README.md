@@ -34,9 +34,9 @@ Live site: https://mini-taxi-almaty.onrender.com
 
 ## Database
 
-13 tables: PASSENGERS, DRIVERS, CARS, RIDES, PAYMENTS (the 5 main ones), RIDE_TIPS, DRIVER_SHIFTS, SCHEDULED_RIDES,
-FARE_RULES, CONDITIONS, SAVED_PLACES, TRUSTED_CONTACTS, COMPLAINTS. All tables are in `schema.sql`. Changes to an existing `taxi.db` are in `migrations/`
-(001 to 014) and are applied automatically when the app starts. `docs/constraints_demo.sql` has 24 checks
+16 tables: PASSENGERS, DRIVERS, CARS, RIDES, PAYMENTS (the 5 main ones), RIDE_TIPS, DRIVER_SHIFTS, SCHEDULED_RIDES,
+FARE_RULES, CONDITIONS, SAVED_PLACES, TRUSTED_CONTACTS, COMPLAINTS, RIDE_PRICE_LINES, PROMO_CODES, PROMO_REDEMPTIONS. All tables are in `schema.sql`. Changes to an existing `taxi.db` are in `migrations/`
+(001 to 015) and are applied automatically when the app starts. `docs/constraints_demo.sql` has 24 checks
 that show the constraints working (run them in DB Browser for SQLite).
 
 ## Tests
@@ -140,7 +140,30 @@ An existing `taxi.db` is upgraded automatically on start (see `migrations/`).
 | GET | /api/my/complaints, POST /api/rides/:id/complaints | passenger (own) | report a problem `{category, message}`; `category: "sos"` = SOS alert (active ride only, once) |
 | GET | /api/complaints?status=open, /api/trusted_contacts | admin | all complaints (open SOS first), all trusted contacts |
 | POST | /api/complaints/:id/resolve | admin | mark a complaint resolved |
+| GET | /api/rides/:id/receipt | passenger / driver (own), admin | electronic receipt of a completed ride: every price line, discounts, payment, tip |
+| GET | /api/my/promos | passenger | promo codes with uses left and whether they work for this account |
+| POST | /api/quote, /api/rides with `promo_code` | passenger | price with the promo code / book with it (ride now only) |
+| GET / POST | /api/promo_codes, POST /api/promo_codes/:code/toggle | admin | list (uses, ₸ given) / add a code / switch it on or off |
+| GET | /api/promo_redemptions, /api/ride_price_lines | admin | the two tables for the Database tab |
 | GET | /api/reports/driver-earnings?month=YYYY-MM | admin | earnings report |
+
+## Electronic receipts and student promo codes (migration 015)
+
+- **Receipt after every ride.** When a passenger books, every part of the price is saved in RIDE_PRICE_LINES (base fare,
+  km, airport / mountain, night, rush hour, traffic, weather, car class, Eco, rounding, loyalty and promo discounts as
+  negative lines). The lines always add up to `rides.price`. When the driver finishes the ride the receipt opens by itself;
+  later it is in *My rides → Receipt*. It shows the receipt number (`MT-2026-000065`), times, distance, driver, car and plate,
+  the breakdown, the discounts, the tip, the payment and *Print / Save as PDF*. Rides booked before this change get a
+  breakdown recalculated with the prices of their time (marked on the receipt).
+- **Promo codes.** Type a code or tap a chip under the price; the discount appears as a green line before booking and the
+  ride is booked for exactly that price. Starting codes: `STUDENT20` (20%, up to 1,000 ₸, 10 rides), `STUDENTFIRST` (50%,
+  up to 1,500 ₸, once), `WELCOME300` (300 ₸, everyone, once). Student codes need a **university email**
+  (`@kbtu.kz`, any `….edu.kz`, `@stud.satbayev.university`, `@kaznu.kz`…), checked by the email domain (simplified: no
+  confirmation email in this project). A code never makes a ride cheaper than 200 ₸; a cancelled ride gives the use back;
+  codes work for rides now, not for rides booked for later. The admin adds codes and switches them on/off in *Prices → Promo codes*.
+- Also fixed on the way: the booking form subtracted the 5% loyalty discount twice in the price shown, and the Eco
+  surcharge is now charged only when an eco car was really assigned. Tests: `test_receipts.py`.
+- Demo: sign up as a passenger with an email like `dana@kbtu.kz` to try the student codes.
 
 ## Safety Center and Almaty clock (migration 014)
 
