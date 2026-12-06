@@ -251,11 +251,11 @@ def haversine_km(a, b):
     return 2 * r * math.asin(math.sqrt(h))
 
 
-def quote(pickup_name, dropoff_name, when=None, rules=None, conditions=None, car_class="economy"):
+def quote(pickup_name, dropoff_name, when=None, rules=None, conditions=None, car_class="economy", eco_only=False):
     """Price of a ride, calculated from the FARE_RULES table, with a line for every charge.
     conditions = current_conditions(...) adds traffic / accident / weather. Without it only the
     time-based rules apply (used for old demo rides and in tests).
-    car_class: economy / comfort / minivan. Comfort and Minivan multiply the whole price,
+    car_class: economy / comfort / minivan / business. Comfort and Minivan multiply the whole price,
     the minimum fare too, after the extra charges (the x2 limit is only for extra charges)."""
     if car_class not in CAR_CLASSES:
         raise ValueError("Car class must be Economy, Comfort, Minivan or Business")
@@ -314,6 +314,12 @@ def quote(pickup_name, dropoff_name, when=None, rules=None, conditions=None, car
         add(class_rule, f"{rules[class_rule]['name']} x{class_factor:g}", price * (class_factor - 1))
         price *= class_factor
 
+    # Эко-наценка 10% за выбор экологичного автомобиля (применяется для economy и comfort)
+    if eco_only and car_class in ["economy", "comfort"]:
+        eco_surcharge = price * 0.10
+        add("eco_surcharge", "🌱 Eco surcharge (10% green contribution)", eco_surcharge)
+        price += eco_surcharge
+
     rounded = int(round(price / 10.0)) * 10
     minimum = rules["minimum"]["amount"] * class_factor
     if rounded < minimum:
@@ -345,6 +351,7 @@ def quote(pickup_name, dropoff_name, when=None, rules=None, conditions=None, car
         "airport": airport and on("airport"),
         "extras": applied,
         "car_class": car_class,
+        "eco_only": eco_only,
     }
 
 
@@ -375,6 +382,15 @@ def close_db(_exc):
 
 def rows(cur):
     return [dict(r) for r in cur.fetchall()]
+
+
+def migrate_eco_cars(con):
+    """Migration for Eco cars (CO2 tracking)."""
+    cols = [r[1] for r in con.execute("PRAGMA table_info(cars)")]
+    if "is_eco" not in cols:
+        con.execute("ALTER TABLE cars ADD COLUMN is_eco INTEGER NOT NULL DEFAULT 0")
+        con.execute("UPDATE cars SET is_eco=1 WHERE model LIKE '%Elantra%' OR model LIKE '%Onix%'")
+        con.commit()
 
 
 def init_db(force=False):
@@ -409,6 +425,7 @@ def init_db(force=False):
     migrate_ride_status(con)        # migration 010: in_progress status, trip start and finish time
     migrate_car_class(con)          # migration 011: Economy / Comfort / Minivan
     migrate_business_class(con)     # migration 012: Business
+    migrate_eco_cars(con)           # Eco cars migration (CO2 tracking)
     # migration 013 (scheduled_rides) is a new table: schema.sql creates it with CREATE TABLE IF NOT EXISTS
     seed_schedule(con)
     insert_default_fares(con)       # adds the class prices to an old database
@@ -765,7 +782,7 @@ ACTIVE_STATUSES = ("requested", "in_progress")   # a ride is active until it is 
 RIDE_SELECT = """
 SELECT r.*, p.full_name AS passenger_name, p.phone AS passenger_phone,
        d.full_name AS driver_name, d.phone AS driver_phone, d.rating AS driver_rating,
-       c.model AS car_model, c.plate_number, c.color AS car_color, c.car_class,
+       c.model AS car_model, c.plate_number, c.color AS car_color, c.car_class, c.is_eco,
        (SELECT payment_status FROM payments x WHERE x.ride_id = r.ride_id
           ORDER BY x.payment_id DESC LIMIT 1) AS last_payment_status,
        (SELECT method FROM payments x WHERE x.ride_id = r.ride_id
@@ -857,16 +874,20 @@ def api_quote():
 
         db_conn = get_db() if 'get_db' in globals() else db.get_db()
         car_class = b.get("car_class") or "economy"
+        eco_only = bool(b.get("eco_only", False)) # Считываем флаг Eco Ride с фронтенда
+        
         cond, rules = current_conditions(db_conn), load_fare_rules(db_conn)
         # a scheduled ride (Student 2): price of the pickup time, without live traffic/weather and discount
         when = parse_local(b.get("pickup_at")) if b.get("pickup_at") else None
         if when:
             cond, has_discount = None, False
-        q = quote(b.get("pickup"), b.get("dropoff"), when=when, rules=rules, conditions=cond, car_class=car_class)
+            
+        q = quote(b.get("pickup"), b.get("dropoff"), when=when, rules=rules, conditions=cond, car_class=car_class, eco_only=eco_only)
+        
         # price of the same route in every class, and how many free cars of that class are online now
         q["classes"] = []
         for key, c in CAR_CLASSES.items():
-            price = quote(b.get("pickup"), b.get("dropoff"), when=when, rules=rules, conditions=cond, car_class=key)["price"]
+            price = quote(b.get("pickup"), b.get("dropoff"), when=when, rules=rules, conditions=cond, car_class=key, eco_only=eco_only)["price"]
             if has_discount:
                 price -= round(price * 0.05)
             q["classes"].append({"key": key, "name": c["name"], "seats": c["seats"], "price": price,
@@ -968,10 +989,24 @@ def me():
         if not p:
             return bad("Account no longer exists", 401)
         out["profile"] = {k: v for k, v in dict(p).items() if k != "password_hash"}
-        out["stats"] = dict(db.execute("""
+        
+        # Основная статистика поездок и потраченных денег
+        stats = dict(db.execute("""
             SELECT COUNT(*) AS rides,
                    COALESCE(SUM(CASE WHEN status='completed' THEN price END),0) AS spent
             FROM rides WHERE passenger_id=?""", (u["id"],)).fetchone())
+            
+        # Подсчет сэкономленного CO2 на эко-машинах (условно 2.5 кг за каждую завершенную поездку на эко-авто)
+        eco_count = db.execute("""
+            SELECT COUNT(*) 
+            FROM rides r 
+            JOIN cars c ON c.car_id = r.car_id 
+            WHERE r.passenger_id = ? AND r.status = 'completed' AND c.is_eco = 1
+        """, (u["id"],)).fetchone()[0]
+        
+        stats["eco_saved_kg"] = round(eco_count * 2.5, 1)
+        out["stats"] = stats
+
     elif u["role"] == "driver":
         d = db.execute("SELECT * FROM drivers WHERE driver_id=?", (u["id"],)).fetchone()
         if not d:
@@ -1105,8 +1140,22 @@ def my_rides():
         (g.user["id"],))))
 
 
-def pick_driver(db, car_class):
-    """An online, free driver with a car of the chosen class, highest rating first."""
+def pick_driver(db, car_class, eco_only=False):
+    """An online, free driver with a car of the chosen class, highest rating first.
+       If eco_only is True, prioritizes eco cars, with automatic fallback to regular cars."""
+    if eco_only:
+        # Сначала пробуем найти свободную эко-машину
+        eco_driver = db.execute("""
+            SELECT d.driver_id, c.car_id FROM drivers d
+            JOIN cars c ON c.driver_id = d.driver_id AND c.car_class = ? AND c.is_eco = 1
+            WHERE (c.car_class <> 'business' OR d.rating >= ?)
+              AND NOT EXISTS (SELECT 1 FROM rides r WHERE r.driver_id=d.driver_id AND r.status IN ('requested','in_progress'))
+              AND EXISTS (SELECT 1 FROM driver_shifts s WHERE s.driver_id=d.driver_id AND s.ended_at IS NULL)
+            ORDER BY d.rating DESC, RANDOM() LIMIT 1""", (car_class, BUSINESS_MIN_RATING)).fetchone()
+        if eco_driver:
+            return eco_driver
+
+    # Стандартный поиск (или фоллбэк, если эко-машин нет)
     return db.execute("""
         SELECT d.driver_id, c.car_id FROM drivers d
         JOIN cars c ON c.driver_id = d.driver_id AND c.car_class = ?
@@ -1114,7 +1163,6 @@ def pick_driver(db, car_class):
           AND NOT EXISTS (SELECT 1 FROM rides r WHERE r.driver_id=d.driver_id AND r.status IN ('requested','in_progress'))
           AND EXISTS (SELECT 1 FROM driver_shifts s WHERE s.driver_id=d.driver_id AND s.ended_at IS NULL)
         ORDER BY d.rating DESC, RANDOM() LIMIT 1""", (car_class, BUSINESS_MIN_RATING)).fetchone()
-
 
 # ---------- Scheduled rides (Student 2, migration 013) ----------
 # The passenger books a ride for a later time (30 min to 7 days ahead). The price is fixed at booking with
@@ -1294,20 +1342,25 @@ def book_ride():
     if db.execute("SELECT 1 FROM rides WHERE passenger_id=? AND status IN ('requested','in_progress')", (pid,)).fetchone():
         return bad("You already have an active ride", 409)
     car_class = b.get("car_class") or "economy"
+    eco_only = bool(b.get("eco_only", False))
+    
     try:
         q = quote(b.get("pickup"), b.get("dropoff"), conditions=current_conditions(db), car_class=car_class)
     except ValueError as e:
         return bad(str(e))
+    
     # 10th ride loyalty discount: the same 5% the passenger saw in the quote
     done = db.execute("SELECT COUNT(*) FROM rides WHERE passenger_id=? AND status='completed'", (pid,)).fetchone()[0]
     if done > 0 and done % 10 == 0:
         q["price"] -= round(q["price"] * 0.05)
-    pick = pick_driver(db, car_class)
+        
+    pick = pick_driver(db, car_class, eco_only=eco_only)
     if not pick:
         if car_class != "economy":
             return bad(f"No free {CAR_CLASSES[car_class]['name']} cars right now. Try another class "
                        "or try again in a few minutes.", 409)
         return bad("All drivers are busy or offline right now. Please try again in a few minutes.", 409)
+        
     cur = db.execute("""INSERT INTO rides(passenger_id, driver_id, car_id, pickup_address, dropoff_address,
                                           start_time, status, price)
                         VALUES (?,?,?,?,?,?, 'requested', ?)""",
