@@ -58,13 +58,23 @@ function renderClassPick(classes) {
   const box = $("#classPick");
   if (!box) return;
   if (!classes) { box.innerHTML = ""; return; }
-  box.innerHTML = classes.map(c => `
-    <button type="button" class="class-card ${c.key === state.carClass ? "on" : ""}" data-class="${c.key}" aria-pressed="${c.key === state.carClass}" ${c.free_cars === 0 ? 'aria-disabled="true"' : ""}>
-      <span class="class-ico" aria-hidden="true">${CLASS_ICON[c.key]}</span>
-      <b>${esc(c.name)}</b>
-      <span class="class-price">${money(c.price)}</span>
-      <span class="class-note">${c.free_cars === 0 ? t("no free cars now") : t(CLASS_INFO[c.key].note)}</span>
-    </button>`).join("");
+  
+  box.innerHTML = classes.map(c => {
+    const isSelected = c.key === state.carClass;
+    // Проверяем, есть ли у этого класса свободные эко-машины (сервер должен отдавать eco_available или мы подсвечиваем по условию)
+    const hasEco = c.eco_available || (c.free_cars > 0 && ['economy', 'comfort'].includes(c.key));
+    const ecoHighlight = state.ecoOnly && hasEco;
+
+    return `
+      <button type="button" class="class-card ${isSelected ? "on" : ""} ${ecoHighlight ? "eco-highlight" : ""}" 
+              data-class="${c.key}" aria-pressed="${isSelected}" ${c.free_cars === 0 ? 'aria-disabled="true"' : ""}
+              style="${ecoHighlight ? 'border-color: #10b981; background: #ecfdf5;' : ''}">
+        <span class="class-ico" aria-hidden="true">${CLASS_ICON[c.key]}</span>
+        <b>${esc(c.name)} ${hasEco ? '<span style="font-size: 11px; color: #059669; font-weight: 600;">🌱 Eco</span>' : ''}</b>
+        <span class="class-price">${money(c.price)}</span>
+        <span class="class-note">${c.free_cars === 0 ? t("no free cars now") : t(CLASS_INFO[c.key].note)}</span>
+      </button>`;
+  }).join("");
 }
 
 const state = { when: "now", pickupAt: "", forecastDate: "", carClass: "economy", me: null, places: [], pickup: "", dropoff: "", table: "passengers", rideFilter: "", rideSearch: "", view: null, loginRole: "passenger", cond: null };
@@ -533,6 +543,26 @@ async function loadBook() {
   state.savedFrom = undefined;   // load this passenger's saved places again
   await loadConditions().catch(() => {});
   $("#greeting").textContent = `Where to, ${state.me.name.split(" ")[0]}?`;
+  
+  // Добавляем чекбокс Eco Ride под блок выбора времени (если его еще нет)
+  if (!$("#ecoFilterWrap")) {
+    const whenPickEl = $("#whenPick");
+    if (whenPickEl) {
+      whenPickEl.insertAdjacentHTML("afterend", `
+        <div id="ecoFilterWrap" style="margin: 12px 0 16px; display: flex; align-items: center; gap: 8px;">
+          <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 14px; font-weight: 500; color: var(--text);">
+            <input type="checkbox" id="ecoFilterCheck" ${state.ecoOnly ? "checked" : ""} style="width: 16px; height: 16px; accent-color: #10b981;">
+            <span>🌱 Eco Ride (Prioritize hybrid / electric cars)</span>
+          </label>
+        </div>
+      `);
+      $("#ecoFilterCheck").addEventListener("change", e => {
+        state.ecoOnly = e.target.checked;
+        syncRoute();
+      });
+    }
+  }
+
   syncRoute();
   await renderActiveBanner();
   renderScheduled().catch(() => {});
@@ -719,8 +749,13 @@ async function syncRoute() {
   try {
     const q = await api("/api/quote", {
       method: "POST",
-      body: { pickup: state.pickup, dropoff: state.dropoff, car_class: state.carClass,
-              ...(state.when === "later" && state.pickupAt ? { pickup_at: state.pickupAt } : {}) },
+      body: { 
+        pickup: state.pickup, 
+        dropoff: state.dropoff, 
+        car_class: state.carClass,
+        eco_only: state.ecoOnly ? 1 : 0,
+        ...(state.when === "later" && state.pickupAt ? { pickup_at: state.pickupAt } : {}) 
+      },
     });
     renderClassPick(q.classes);
     loadForecast().catch(() => {});
@@ -1027,10 +1062,21 @@ $("#orderForm").addEventListener("submit", async e => {
   btn.disabled = true;
   btn.textContent = "Finding a driver...";
    try {
-    const r = await api("/api/rides", { method: "POST", body: { pickup: state.pickup, dropoff: state.dropoff, car_class: state.carClass } });
-    toast(`Ride #${r.ride_id} booked · ${CLASS_INFO[r.car_class]?.name || ""}`);
+    const r = await api("/api/rides", { 
+      method: "POST", 
+      body: { 
+        pickup: state.pickup, 
+        dropoff: state.dropoff, 
+        car_class: state.carClass,
+        eco_only: state.ecoOnly ? 1 : 0 
+      } 
+    });
+    
+    const ecoBadgeText = Number(r.is_eco) === 1 ? " 🌱 Eco Ride" : "";
+    toast(`Ride #${r.ride_id} booked · ${CLASS_INFO[r.car_class]?.name || ""}${ecoBadgeText}`);
+    
     // Сохраняем ID поездки и открываем модалку предупреждения сразу при заказе
-    if (penaltyDialog) {
+    if (typeof penaltyDialog !== 'undefined' && penaltyDialog) {
         penaltyDialog.dataset.currentRideId = r.ride_id;
         penaltyDialog.showModal();
     }
@@ -1140,6 +1186,7 @@ async function loadMyRides() {
   $("#pStats").innerHTML = `
     <div class="stat"><b>${s.rides}</b><span>trips with MiniTaxi</span></div>
     <div class="stat"><b>${money(s.spent)}</b><span>spent on completed trips</span></div>
+    <div class="stat" style="border-left: 3px solid #10b981;"><b>🌱 ${s.eco_saved_kg || 0} kg</b><span>CO₂ saved (Eco rides)</span></div>
     <div class="stat accent"><b>${esc(state.me.profile.registration_date)}</b><span>member since</span></div>`;
   const unpaid = rides.filter(r => r.status === "completed" && r.last_payment_status === "failed");
   $("#pActive").innerHTML = (active ? rideBanner(active) : "") + unpaid.map(r => `
@@ -1162,7 +1209,7 @@ async function loadMyRides() {
       <td>${esc(r.start_time)}</td>
       <td class="wrap">${esc(r.pickup_address)} → ${esc(r.dropoff_address)}</td>
       <td>${esc(r.driver_name)}</td>
-      <td>${esc(r.car_model)} ${classTag(r.car_class)}</td>
+      <td>${esc(r.car_model)} ${classTag(r.car_class)} ${Number(r.is_eco) === 1 ? '<span class="badge" style="background:#d1fae5; color:#065f46; font-size:10px; padding:2px 6px; border-radius:4px; margin-left:4px;">🌱 Eco</span>' : ''}</td>
       <td><b>${money(r.price)}</b></td>
       <td>${badge(r.status)}</td>
       <td>${r.last_payment_status ? badge(r.last_payment_status) + ` <span class="muted">${LABEL_TXT[r.last_payment_method]}</span>` : "—"}</td>
