@@ -2053,13 +2053,20 @@ def list_rides():
     if request.args.get("status") == "active":
         where.append("r.status IN ('requested','in_progress')")
     elif request.args.get("status"):
-        where.append("r.status = ?"); args.append(request.args["status"])
+        where.append("r.status = ?")
+        args.append(request.args["status"])
+    
+    q = (request.args.get("q") or "").strip().lower()
+    if q:
+        where.append("(LOWER(p.full_name) LIKE ? OR LOWER(d.full_name) LIKE ?)")
+        like_q = f"%{q}%"
+        args.extend([like_q, like_q])
+
     if where:
         sql += " WHERE " + " AND ".join(where)
     sql += " ORDER BY (r.status IN ('requested','in_progress')) DESC, r.start_time DESC LIMIT ?"
     args.append(int(request.args.get("limit", 200)))
     return jsonify(rows(get_db().execute(sql, args)))
-
 
 @app.get("/api/payments")
 @require("admin")
