@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex">
+<script>
+(function () {
+  var t = null;
+  try { t = localStorage.getItem("theme"); } catch (e) {}
+  if (t !== "dark" && t !== "light") t = (window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
+  document.documentElement.dataset.theme = t;
+})();
+</script>
+<title>Live trip · MiniTaxi Almaty</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&family=Unbounded:wght@600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<link rel="stylesheet" href="/static/style.css">
+<style>
+  .track-wrap { max-width: 860px; margin: 0 auto; padding: 18px 16px 40px; display: grid; gap: 14px; }
+  .track-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .track-brand { font-family: var(--head); font-size: 18px; color: var(--navy); text-decoration: none; }
+  .track-brand small { display: block; font-family: var(--body); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--orange); font-weight: 800; }
+  .track-clock { font-family: var(--mono); font-size: 13px; color: var(--muted); }
+  .track-card { padding: 18px; }
+  .track-status { display: flex; align-items: center; gap: 10px; font-family: var(--head); font-size: 20px; color: var(--navy); }
+  .track-status .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--orange-2); box-shadow: 0 0 0 0 rgba(224,122,46,.6); animation: tpulse 1.6s infinite; flex: none; }
+  .track-status.done .dot { background: var(--ok); animation: none; }
+  .track-status.off .dot { background: var(--muted); animation: none; }
+  @keyframes tpulse { 70% { box-shadow: 0 0 0 10px rgba(224,122,46,0); } 100% { box-shadow: 0 0 0 0 rgba(224,122,46,0); } }
+  .track-route { margin-top: 6px; color: var(--muted); }
+  .track-car { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .track-car b { font-size: 16px; }
+  #trackMap { height: 380px; border-radius: 12px; overflow: hidden; }
+  .track-note { font-size: 12.5px; color: var(--muted); margin: 8px 0 0; }
+  .track-sos { font-size: 13px; color: var(--muted); }
+  .track-sos a { color: var(--bad); font-weight: 800; }
+  .track-error { text-align: center; padding: 36px 18px; }
+  .track-error h1 { font-size: 20px; margin-bottom: 8px; }
+  @media (max-width: 560px) { #trackMap { height: 300px; } .track-status { font-size: 17px; } }
+</style>
+</head>
+<body>
+<div class="track-wrap">
+  <div class="track-top">
+    <a class="track-brand" href="/">MiniTaxi<small>Live trip</small></a>
+    <span class="track-clock" id="tClock" title="Almaty time"></span>
+  </div>
+  <div id="trackBody"><div class="card track-card"><p class="muted">Loading the trip…</p></div></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script>
+/* Public page for a shared trip (Safety Center). No login: the signed link in the address is the key.
+   It asks the server every 10 seconds, so family and friends see the trip live. */
+(function () {
+  var token = location.pathname.split("/").pop();
+  var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
+  var map = null, layer = null, drawnFor = "", timer = null;
+  var STATUS = {
+    requested: ["The driver is on the way to the pickup", ""],
+    in_progress: ["The trip is in progress", ""],
+    completed: ["The trip has finished", "done"],
+    cancelled: ["The ride was cancelled", "off"]
+  };
+
+  function clock() {
+    try {
+      document.getElementById("tClock").textContent = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Almaty", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date()) + " Almaty";
+    } catch (e) {}
+  }
+  clock(); setInterval(clock, 15000);
+
+  function plate(p) {
+    var m = String(p || "").match(/^(.*)\s(\d{2})$/);
+    return '<span class="plate"><span class="kz">KZ</span><span class="num">' + esc(m ? m[1] : p) + "</span>" + (m ? '<span class="reg">' + m[2] + "</span>" : "") + "</span>";
+  }
+
+  function render(d) {
+    var st = STATUS[d.status] || [d.status, ""];
+    var active = d.status === "requested" || d.status === "in_progress";
+    document.getElementById("trackBody").innerHTML =
+      '<div class="card track-card">' +
+        '<div class="track-status ' + st[1] + '"><span class="dot"></span>' + esc(st[0]) + "</div>" +
+        '<div class="track-route">' + esc(d.passenger) + " · <b>" + esc(d.pickup) + "</b> → <b>" + esc(d.dropoff) + "</b></div>" +
+      "</div>" +
+      '<div class="card track-card track-car">' +
+        "<div><b>" + esc(d.car.model) + "</b>" + (d.car.color ? ", " + esc(d.car.color) : "") +
+        '<div class="muted">Driver ' + esc(d.driver.name) + ' · <span class="stars">★ ' + Number(d.driver.rating).toFixed(1) + "</span></div></div>" +
+        plate(d.car.plate) +
+      "</div>" +
+      (active ? '<div class="card track-card"><div id="trackMap"></div>' +
+        '<p class="track-note">Blue: driver to the pickup · orange: the trip. Driver position is simulated (no GPS in this student project). Updated ' + esc(d.updated_at) + ".</p></div>" : "") +
+      '<p class="track-sos">If you think they are in danger, call <a href="tel:112">112</a> (police <a href="tel:102">102</a>).</p>';
+    if (active && d.route) drawMap(d);
+    else map = null;
+    if (!active && timer) { clearInterval(timer); timer = null; }
+  }
+
+  function line(pts, color, dashed) {
+    L.polyline(pts, { color: "#fff", weight: 10, opacity: .9, lineCap: "round" }).addTo(layer);
+    L.polyline(pts, { color: color, weight: 6, lineCap: "round", dashArray: dashed ? "2 10" : null }).addTo(layer);
+  }
+
+  function drawMap(d) {
+    var r = d.route;
+    map = L.map("trackMap", { zoomControl: true, attributionControl: true });
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "© OpenStreetMap contributors" }).addTo(map);
+    layer = L.layerGroup().addTo(map);
+    var all = r.trip.points.slice();
+    if (r.to_passenger) { line(r.to_passenger.points, "#2f6fed", r.to_passenger.source === "straight"); all = all.concat(r.to_passenger.points); }
+    line(r.trip.points, "#E07A2E", r.trip.source === "straight");
+    var pin = function (pos, color, label) {
+      L.circleMarker(pos, { radius: 8, color: "#fff", weight: 3, fillColor: color, fillOpacity: 1 }).bindTooltip(label, { permanent: true, direction: "top", offset: [0, -8] }).addTo(layer);
+    };
+    if (d.status === "requested") pin([r.driver_position.lat, r.driver_position.lng], "#2f6fed", "Car");
+    pin(r.trip.points[0], "#4472C4", esc(d.pickup));
+    pin(r.trip.points[r.trip.points.length - 1], "#E07A2E", esc(d.dropoff));
+    map.fitBounds(L.latLngBounds(all), { padding: [36, 36] });
+  }
+
+  function fail(msg) {
+    if (timer) { clearInterval(timer); timer = null; }
+    document.getElementById("trackBody").innerHTML = '<div class="card track-error"><h1>' + esc(msg) + '</h1><p class="muted">Ask the passenger to send a new trip link from the MiniTaxi Safety Center.</p></div>';
+  }
+
+  function load() {
+    fetch("/api/share/" + encodeURIComponent(token)).then(function (res) {
+      return res.json().then(function (d) { return { ok: res.ok, d: d }; });
+    }).then(function (x) {
+      if (!x.ok) return fail(x.d.error || "Trip link not found");
+      var key = x.d.status;
+      if (key !== drawnFor || !map) { drawnFor = key; render(x.d); }
+      else {
+        var n = document.querySelector(".track-note");
+        if (n) n.textContent = n.textContent.replace(/Updated .*$/, "Updated " + x.d.updated_at + ".");
+      }
+    }).catch(function () { /* offline: try again on the next tick */ });
+  }
+  load();
+  timer = setInterval(load, 10000);
+})();
+</script>
+</body>
+</html>

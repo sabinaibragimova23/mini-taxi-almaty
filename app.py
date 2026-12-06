@@ -1132,6 +1132,203 @@ def delete_place(place_id):
     return jsonify({"deleted": place_id})
 
 
+# ---------------------------------------------------------------------------
+# Safety Center (migration 014, Student 4)
+#   trusted contacts, "share my trip" link with live tracking, driver & car check,
+#   complaints about a ride and an SOS alert that the admin sees in the Safety tab.
+# ---------------------------------------------------------------------------
+MAX_TRUSTED_CONTACTS = 3
+SHARE_MAX_AGE = 6 * 3600          # a shared trip link works for 6 hours
+COMPLAINT_CATEGORIES = ("sos", "unsafe_driving", "behavior", "car", "route", "price", "other")
+share_signer = URLSafeTimedSerializer(_secret(), salt="minitaxi-share-trip")
+
+
+def first_name(full_name):
+    return (full_name or "").split(" ")[0]
+
+
+@app.get("/api/my/contacts")
+@require("passenger")
+def my_contacts():
+    return jsonify(rows(get_db().execute(
+        "SELECT contact_id, name, phone, created_at FROM trusted_contacts WHERE passenger_id=? ORDER BY contact_id",
+        (g.user["id"],))))
+
+
+@app.post("/api/my/contacts")
+@require("passenger")
+def add_contact():
+    """Add a trusted contact (family or a friend). Up to 3, the same phone only once."""
+    db, pid, b = get_db(), g.user["id"], body()
+    name, phone = (b.get("name") or "").strip(), (b.get("phone") or "").strip()
+    if not 1 <= len(name) <= 40:
+        return bad("Write the contact's name, up to 40 characters")
+    d = digits(phone)
+    if not (len(d) == 11 and d[0] in "78" and d[1] == "7"):      # +7 7XX... or 8 7XX... (Kazakhstan mobile)
+        return bad("Phone must look like +7 701 555 20 11")
+    if phone_owner_is(db, pid, phone):
+        return bad("This is your own number. Add someone else")
+    if db.execute("SELECT COUNT(*) FROM trusted_contacts WHERE passenger_id=?", (pid,)).fetchone()[0] >= MAX_TRUSTED_CONTACTS:
+        return bad(f"You can add up to {MAX_TRUSTED_CONTACTS} trusted contacts", 409)
+    d = d[-10:]
+    norm = f"+7 {d[:3]} {d[3:6]} {d[6:8]} {d[8:]}"      # one format, so the UNIQUE rule catches duplicates
+    try:
+        cur = db.execute("INSERT INTO trusted_contacts(passenger_id, name, phone, created_at) VALUES (?,?,?,?)",
+                         (pid, name, norm, now_str()))
+        db.commit()
+    except sqlite3.IntegrityError:
+        return bad("This number is already in your trusted contacts", 409)
+    return jsonify({"contact_id": cur.lastrowid, "name": name, "phone": norm}), 201
+
+
+def phone_owner_is(db, pid, phone):
+    row = db.execute("SELECT phone FROM passengers WHERE passenger_id=?", (pid,)).fetchone()
+    return bool(row) and digits(row["phone"])[-10:] == digits(phone)[-10:]
+
+
+@app.delete("/api/my/contacts/<int:contact_id>")
+@require("passenger")
+def delete_contact(contact_id):
+    db = get_db()
+    cur = db.execute("DELETE FROM trusted_contacts WHERE contact_id=? AND passenger_id=?", (contact_id, g.user["id"]))
+    db.commit()
+    if cur.rowcount == 0:
+        return bad("Contact not found", 404)
+    return jsonify({"deleted": contact_id})
+
+
+@app.post("/api/rides/<int:ride_id>/share")
+@require("passenger")
+def share_ride(ride_id):
+    """A link for family or friends: they open it without logging in and follow the trip live.
+    The link is signed (nobody can guess another ride's link) and works for 6 hours."""
+    ride, err = load_owned_ride(ride_id)
+    if err:
+        return err
+    if ride["status"] not in ACTIVE_STATUSES:
+        return bad("Only an active ride can be shared", 409)
+    token = share_signer.dumps({"ride": ride["ride_id"]})
+    return jsonify({"token": token, "url": request.host_url.rstrip("/") + "/track/" + token,
+                    "expires_in_hours": SHARE_MAX_AGE // 3600})
+
+
+@app.get("/track/<token>")
+def track_page(token):
+    return send_from_directory(app.static_folder, "track.html")
+
+
+@app.get("/api/share/<token>")
+def shared_ride(token):
+    """Public view of a shared ride: no login. Only what a trusted person needs to find the car:
+    no phone numbers, no prices, only first names."""
+    try:
+        data = share_signer.loads(token, max_age=SHARE_MAX_AGE)
+    except SignatureExpired:
+        return bad("This trip link has expired", 410)
+    except BadSignature:
+        return bad("Trip link not found", 404)
+    db = get_db()
+    ride = db.execute(RIDE_SELECT + " WHERE r.ride_id=?", (data.get("ride"),)).fetchone()
+    if not ride:
+        return bad("Trip link not found", 404)
+    out = {
+        "ride_id": ride["ride_id"], "status": ride["status"], "start_time": ride["start_time"],
+        "pickup": ride["pickup_address"], "dropoff": ride["dropoff_address"],
+        "passenger": first_name(ride["passenger_name"]),
+        "driver": {"name": first_name(ride["driver_name"]), "rating": ride["driver_rating"]},
+        "car": {"model": ride["car_model"], "color": ride["car_color"], "plate": ride["plate_number"],
+                "class": ride["car_class"]},
+        "updated_at": now_local().strftime("%H:%M:%S"),
+    }
+    pickup, dropoff = PLACE_BY_NAME.get(ride["pickup_address"]), PLACE_BY_NAME.get(ride["dropoff_address"])
+    if ride["status"] in ACTIVE_STATUSES and pickup and dropoff:
+        start = driver_start_place(db, ride, pickup)
+        out["route"] = {
+            "driver_position": {"lat": start["lat"], "lng": start["lng"], "simulated": True},
+            "to_passenger": fetch_road_route(start, pickup) if ride["status"] == "requested" else None,
+            "trip": fetch_road_route(pickup, dropoff),
+        }
+    return jsonify(out)
+
+
+COMPLAINT_SELECT = """
+SELECT c.*, p.full_name AS passenger_name, p.phone AS passenger_phone,
+       d.full_name AS driver_name, ca.plate_number, r.pickup_address, r.dropoff_address,
+       r.status AS ride_status
+FROM complaints c
+JOIN passengers p ON p.passenger_id = c.passenger_id
+JOIN rides r      ON r.ride_id      = c.ride_id
+JOIN drivers d    ON d.driver_id    = r.driver_id
+JOIN cars ca      ON ca.car_id      = r.car_id
+"""
+
+
+@app.get("/api/my/complaints")
+@require("passenger")
+def my_complaints():
+    return jsonify(rows(get_db().execute(
+        COMPLAINT_SELECT + " WHERE c.passenger_id=? ORDER BY c.complaint_id DESC LIMIT 20", (g.user["id"],))))
+
+
+@app.post("/api/rides/<int:ride_id>/complaints")
+@require("passenger")
+def add_complaint(ride_id):
+    """Report a problem with one of your rides. Category 'sos' is the emergency alert: only for an active
+    ride, the text is optional, and a second press does not create a second alert."""
+    ride, err = load_owned_ride(ride_id)
+    if err:
+        return err
+    b, db = body(), get_db()
+    category, message = b.get("category"), (b.get("message") or "").strip()
+    if category not in COMPLAINT_CATEGORIES:
+        return bad("Choose what the problem is")
+    if len(message) > 1000:
+        return bad("The text is too long (1000 characters at most)")
+    if category == "sos":
+        if ride["status"] not in ACTIVE_STATUSES:
+            return bad("SOS works only during an active ride", 409)
+        old = db.execute("SELECT complaint_id FROM complaints WHERE ride_id=? AND category='sos' AND status='open'",
+                         (ride_id,)).fetchone()
+        if old:
+            return jsonify({"complaint_id": old["complaint_id"], "category": "sos", "status": "open", "repeated": True})
+    elif len(message) < 5:
+        return bad("Describe the problem in a few words")
+    cur = db.execute("""INSERT INTO complaints(ride_id, passenger_id, category, message, created_at)
+                        VALUES (?,?,?,?,?)""", (ride_id, g.user["id"], category, message, now_str()))
+    db.commit()
+    return jsonify({"complaint_id": cur.lastrowid, "category": category, "status": "open"}), 201
+
+
+@app.get("/api/complaints")
+@require("admin")
+def list_complaints():
+    """All complaints for the admin, open SOS alerts first. ?status=open shows only the open ones."""
+    status = request.args.get("status")
+    where, args = ("", ()) if status not in ("open", "resolved") else (" WHERE c.status=?", (status,))
+    return jsonify(rows(get_db().execute(
+        COMPLAINT_SELECT + where + """ ORDER BY (c.status='open') DESC, (c.category='sos') DESC,
+                                       c.complaint_id DESC""", args)))
+
+
+@app.post("/api/complaints/<int:complaint_id>/resolve")
+@require("admin")
+def resolve_complaint(complaint_id):
+    db = get_db()
+    cur = db.execute("UPDATE complaints SET status='resolved', resolved_at=? WHERE complaint_id=? AND status='open'",
+                     (now_str(), complaint_id))
+    db.commit()
+    if cur.rowcount == 0:
+        return bad("Complaint not found or already resolved", 404)
+    return jsonify({"complaint_id": complaint_id, "status": "resolved"})
+
+
+@app.get("/api/trusted_contacts")
+@require("admin")
+def list_trusted_contacts():
+    """The TRUSTED_CONTACTS table, for the admin Database tab."""
+    return jsonify(rows(get_db().execute("SELECT * FROM trusted_contacts ORDER BY contact_id DESC")))
+
+
 @app.get("/api/my/rides")
 @require("passenger")
 def my_rides():

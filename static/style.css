@@ -1220,3 +1220,129 @@ html[data-theme="dark"] .ride-search-input:focus {
   border-color: #60a5fa;
   box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.2);
 }
+
+/* =========================== Almaty clock (header) =========================== */
+.almaty-clock { display: flex; align-items: center; gap: 7px; padding: 6px 12px 6px 9px; border-radius: 999px; background: rgba(255,255,255,.10); color: #fff; flex: 0 0 auto; }
+.almaty-clock svg { width: 18px; height: 18px; color: var(--cream); flex: none; }
+.almaty-clock .clock-txt { display: flex; flex-direction: column; line-height: 1.05; }
+.almaty-clock b { font-family: var(--mono); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+.almaty-clock small { font-size: 10px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--cream); }
+@media (max-width: 520px) { .almaty-clock small { display: none; } .almaty-clock { padding: 6px 10px; } }
+
+/* =========================== Safety Center (passenger) =========================== */
+.tab-shield { width: 14px; height: 14px; margin-right: 5px; vertical-align: -2px; }
+.pill.sos { background: #d32f2f; }
+.safety-link { margin-top: 8px; }
+.safety-link::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px;
+  background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2l9 3.4v6.7c0 5-3.8 9.3-9 10.1-5.2-.8-9-5.1-9-10.1V5.4z'/%3E%3C/svg%3E") center/contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2l9 3.4v6.7c0 5-3.8 9.3-9 10.1-5.2-.8-9-5.1-9-10.1V5.4z'/%3E%3C/svg%3E") center/contain no-repeat; }
+
+.safety-hero { display: flex; align-items: center; gap: 18px; padding: 22px 24px;
+  background: linear-gradient(120deg, #fff6ec, var(--card) 60%); }
+.safety-hero h1 { font-size: 28px; color: var(--navy); }
+.safety-hero p { margin: 4px 0 0; }
+.safety-hero-icon { width: 60px; height: 60px; border-radius: 18px; background: var(--orange-2); color: #fff; display: grid; place-items: center; flex: none; box-shadow: 0 8px 20px rgba(224,122,46,.35); }
+.safety-hero-icon svg { width: 32px; height: 32px; }
+.safety-state { font-size: 14px; }
+
+.sos-card { margin-top: 14px; padding: 14px; }
+.sos-btn { width: 100%; display: flex; align-items: center; gap: 16px; padding: 18px 20px; border: 0; border-radius: 16px; text-align: left; cursor: pointer;
+  background: linear-gradient(135deg, #e53935, #c62828); color: #fff; box-shadow: 0 10px 24px rgba(198,40,40,.32); transition: transform .12s, box-shadow .2s; }
+.sos-btn:hover { transform: translateY(-1px); box-shadow: 0 14px 28px rgba(198,40,40,.4); }
+.sos-btn:active { transform: scale(.99); }
+.sos-btn b { display: block; font-family: var(--head); font-size: 18px; }
+.sos-btn small { display: block; opacity: .9; font-size: 13px; margin-top: 2px; }
+.sos-ic { width: 48px; height: 48px; border-radius: 50%; background: rgba(255,255,255,.2); display: grid; place-items: center; flex: none; }
+.sos-ic svg { width: 24px; height: 24px; }
+.sos-btn.armed { background: #8e0000; animation: sosPulse 0.9s infinite; }
+@keyframes sosPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(229,57,53,.6); } 50% { box-shadow: 0 0 0 12px rgba(229,57,53,0); } }
+.sos-numbers { margin: 10px 4px 0; font-size: 12.5px; color: var(--muted); text-align: center; }
+
+.safety-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; margin-top: 14px; }
+.safety-item { padding: 18px; display: flex; flex-direction: column; gap: 6px; }
+.safety-item.wide { grid-column: 1 / -1; }
+.safety-item h3 { display: flex; align-items: center; gap: 10px; font-size: 16px; color: var(--navy); }
+.safety-item > p.muted { margin: 0 0 6px; font-size: 13.5px; }
+.si-ic { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; background: #fff1e6; color: var(--orange); font-family: var(--body); font-weight: 800; font-size: 16px; flex: none; }
+.safety-off { margin: 0; padding: 12px; border-radius: 12px; background: var(--bg); color: var(--muted); font-size: 13.5px; }
+.small-note { font-size: 12.5px; margin: 8px 0 0; }
+.share-link { display: flex; gap: 8px; }
+.share-link input { font-family: var(--mono); font-size: 12px; }
+.share-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.share-actions a { text-decoration: none; }
+
+.driver-check { display: flex; align-items: center; gap: 12px; }
+.dc-avatar { width: 44px; height: 44px; border-radius: 50%; background: var(--blue); color: #fff; display: grid; place-items: center; font-weight: 800; font-size: 18px; flex: none; }
+.dc-plate { margin: 10px 0 6px; }
+.dc-plate .plate { font-size: 17px; }
+
+.contact-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.contact-list li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; }
+.contact-list li > span:nth-child(2) { flex: 1; display: flex; flex-direction: column; line-height: 1.2; }
+.contact-list li small { color: var(--muted); font-family: var(--mono); font-size: 12px; }
+.contact-list li.empty { border-style: dashed; justify-content: center; font-size: 13px; }
+.ct-av { width: 32px; height: 32px; border-radius: 50%; background: var(--cream); color: var(--orange); display: grid; place-items: center; font-weight: 800; flex: none; }
+.contact-form { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; margin-top: 10px; }
+.contact-form[hidden] { display: none; }
+
+.complaint-form { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; align-items: end; }
+.complaint-form .field { margin-top: 8px; }
+.complaint-form .field.wide { grid-column: 1 / -1; }
+.complaint-form textarea { width: 100%; padding: 11px 12px; border: 1.5px solid var(--line); border-radius: 12px; background: #fff; font: inherit; color: inherit; resize: vertical; outline: none; }
+.complaint-form textarea:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(68,114,196,.15); }
+.complaint-form > .btn { grid-column: 1 / -1; justify-self: start; margin-top: 12px; }
+.my-complaints h4 { margin: 18px 0 8px; font-size: 14px; }
+.complaint-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
+.complaint-row p { flex-basis: 100%; margin: 2px 0 0; }
+.cat-badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 800; background: var(--blue-soft); color: var(--navy); white-space: nowrap; }
+.cat-badge.sos { background: #d32f2f; color: #fff; }
+.cat-badge.unsafe_driving, .cat-badge.behavior { background: #fbe9e7; color: var(--bad); }
+.cat-badge.price { background: var(--cream); color: var(--orange); }
+
+.safety-commit { display: flex; gap: 14px; align-items: flex-start; margin-top: 14px; padding: 16px 18px; }
+.safety-commit svg { width: 26px; height: 26px; color: var(--muted); flex: none; margin-top: 2px; }
+.safety-commit p { margin: 4px 0 0; font-size: 13.5px; }
+
+/* admin Safety tab */
+#view-safetyadmin .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+#complaintFilter { width: auto; }
+table.data tr.sos-row td { background: #fdecea; }
+table.data tr.sos-row td:first-child { box-shadow: inset 4px 0 0 #d32f2f; }
+.stat.sos-stat { background: #fdecea; border-color: #f5c2bd; }
+.stat.sos-stat b { color: #c62828; }
+
+@media (max-width: 760px) {
+  .safety-grid, .complaint-form { grid-template-columns: 1fr; }
+  .contact-form { grid-template-columns: 1fr; }
+  .safety-hero { padding: 18px; }
+  .safety-hero h1 { font-size: 22px; }
+  .safety-hero-icon { width: 48px; height: 48px; border-radius: 14px; }
+}
+
+/* dark theme */
+[data-theme="dark"] .safety-hero { background: linear-gradient(120deg, #2a2219, var(--card) 60%); }
+[data-theme="dark"] .si-ic { background: #3a2a1c; }
+[data-theme="dark"] .complaint-form textarea { background: #101a2b; color: var(--ink); }
+[data-theme="dark"] .ct-av { background: #3a3321; }
+[data-theme="dark"] .cat-badge.unsafe_driving, [data-theme="dark"] .cat-badge.behavior { background: #3a1f24; }
+[data-theme="dark"] table.data tr.sos-row td { background: #3a1f24; }
+[data-theme="dark"] .stat.sos-stat { background: #3a1f24; border-color: #5a2a30; }
+[data-theme="dark"] .stat.sos-stat b { color: #ff8a80; }
+[data-theme="dark"] .almaty-clock { background: rgba(255,255,255,.08); }
+.share-link input { flex: 1; min-width: 0; }
+a.btn { text-decoration: none; display: inline-block; }
+[data-theme="dark"] .almaty-clock svg, [data-theme="dark"] .almaty-clock small { color: #f3e3a8; }
+/* the admin has 6 tabs: keep the clock and the theme switch on the same line */
+@media (min-width: 961px) {
+  body[data-role="admin"] .hero-inner, body[data-role="passenger"] .hero-inner, body[data-role="driver"] .hero-inner { gap: 12px; }
+  body[data-role="admin"] .tabs { gap: 2px; }
+  body[data-role="admin"] .tabs button { padding: 9px 9px; }
+}
+@media (min-width: 961px) {
+  /* "Admin / Admin" repeats the brand line "ALMATY · ADMIN"; hiding it makes room for the clock */
+  body[data-role="admin"] .user-chip .who { display: none; }
+}
+@media (min-width: 961px) and (max-width: 1100px) {
+  body[data-role="admin"] .almaty-clock small, body[data-role="passenger"] .almaty-clock small { display: none; }
+}
+.head-tools { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
