@@ -293,6 +293,14 @@
   </section>
 
   <section class="view" id="view-dispatch">
+    <div class="card global-search">
+      <label class="gs-field">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input type="search" id="globalSearch" autocomplete="off" placeholder="Search passengers, drivers, cars and rides: name, phone, plate, place or #ride" aria-label="Search everything">
+      </label>
+      <div class="gs-hint muted" id="gsHint">Type at least 2 letters. Examples: Aigerim · 087 BTR · Elantra · Airport · #12</div>
+      <div class="gs-results" id="gsResults" aria-live="polite"></div>
+    </div>
     <div class="stats" id="stats"></div>
     <div class="section-head">
       <h2>Rides on the way</h2>

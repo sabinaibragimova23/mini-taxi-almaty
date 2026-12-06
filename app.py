@@ -1558,6 +1558,51 @@ def list_ride_price_lines():
     return jsonify(rows(get_db().execute("SELECT * FROM ride_price_lines ORDER BY ride_id DESC, position LIMIT 400")))
 
 
+# ---------------------------------------------------------------------------
+# Admin search across passengers, drivers, cars and rides (Student 4)
+# ---------------------------------------------------------------------------
+SEARCH_LIMIT = 8
+
+
+@app.get("/api/search")
+@require("admin")
+def admin_search():
+    """One box, four kinds of data. Case-insensitive LIKE with parameters (no SQL injection).
+    Plates match with or without spaces ("087BTR" finds "087 BTR 02"); "#65" or "65" finds ride 65."""
+    q = re.sub(r"[%_\\]", "", (request.args.get("q") or "")).strip()     # % and _ are LIKE wildcards: remove them
+    if len(q) < 2:
+        return jsonify({"q": q, "passengers": [], "drivers": [], "cars": [], "rides": [], "total": 0})
+    db, like = get_db(), "%" + q.lower() + "%"
+    compact = "%" + re.sub(r"\s+", "", q).upper() + "%"
+    num = re.sub(r"\D", "", q)
+    phone_like = "%" + num + "%" if len(num) >= 3 else None
+    passengers = rows(db.execute("""
+        SELECT passenger_id, full_name, phone, email, registration_date FROM passengers
+        WHERE LOWER(full_name) LIKE ? OR LOWER(COALESCE(email,'')) LIKE ?
+           OR (? IS NOT NULL AND REPLACE(REPLACE(REPLACE(phone,' ',''),'-',''),'+','') LIKE ?)
+        ORDER BY full_name LIMIT ?""", (like, like, phone_like, phone_like, SEARCH_LIMIT)))
+    drivers = rows(db.execute("""
+        SELECT driver_id, full_name, phone, email, license_number, rating FROM drivers
+        WHERE LOWER(full_name) LIKE ? OR LOWER(COALESCE(email,'')) LIKE ? OR LOWER(license_number) LIKE ?
+           OR (? IS NOT NULL AND REPLACE(REPLACE(REPLACE(phone,' ',''),'-',''),'+','') LIKE ?)
+        ORDER BY rating DESC LIMIT ?""", (like, like, like, phone_like, phone_like, SEARCH_LIMIT)))
+    cars = rows(db.execute("""
+        SELECT c.car_id, c.plate_number, c.model, c.color, c.car_class, d.full_name AS driver_name
+        FROM cars c JOIN drivers d ON d.driver_id = c.driver_id
+        WHERE REPLACE(UPPER(c.plate_number),' ','') LIKE ? OR LOWER(c.model) LIKE ? OR LOWER(COALESCE(c.color,'')) LIKE ?
+        ORDER BY c.plate_number LIMIT ?""", (compact, like, like, SEARCH_LIMIT)))
+    ride_id = int(num) if num and len(num) <= 7 and (q.startswith("#") or q.isdigit()) else -1
+    rides = rows(db.execute(RIDE_SELECT + """
+        WHERE r.ride_id = ? OR LOWER(r.pickup_address) LIKE ? OR LOWER(r.dropoff_address) LIKE ?
+           OR LOWER(p.full_name) LIKE ? OR LOWER(d.full_name) LIKE ? OR REPLACE(UPPER(c.plate_number),' ','') LIKE ?
+        ORDER BY (r.ride_id = ?) DESC, r.start_time DESC LIMIT ?""",
+        (ride_id, like, like, like, like, compact, ride_id, SEARCH_LIMIT)))
+    rides = [{k: r[k] for k in ("ride_id", "start_time", "status", "price", "pickup_address", "dropoff_address",
+                                "passenger_name", "driver_name", "plate_number")} for r in rides]
+    return jsonify({"q": q, "passengers": passengers, "drivers": drivers, "cars": cars, "rides": rides,
+                    "total": len(passengers) + len(drivers) + len(cars) + len(rides)})
+
+
 @app.get("/api/my/rides")
 @require("passenger")
 def my_rides():

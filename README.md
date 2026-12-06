@@ -140,12 +140,23 @@ An existing `taxi.db` is upgraded automatically on start (see `migrations/`).
 | GET | /api/my/complaints, POST /api/rides/:id/complaints | passenger (own) | report a problem `{category, message}`; `category: "sos"` = SOS alert (active ride only, once) |
 | GET | /api/complaints?status=open, /api/trusted_contacts | admin | all complaints (open SOS first), all trusted contacts |
 | POST | /api/complaints/:id/resolve | admin | mark a complaint resolved |
+| GET | /api/search?q=... | admin | search passengers (name, phone, email), drivers (name, phone, license), cars (plate with or without spaces, model, colour) and rides (#id, place, names, plate), up to 8 of each |
 | GET | /api/rides/:id/receipt | passenger / driver (own), admin | electronic receipt of a completed ride: every price line, discounts, payment, tip |
 | GET | /api/my/promos | passenger | promo codes with uses left and whether they work for this account |
 | POST | /api/quote, /api/rides with `promo_code` | passenger | price with the promo code / book with it (ride now only) |
 | GET / POST | /api/promo_codes, POST /api/promo_codes/:code/toggle | admin | list (uses, ₸ given) / add a code / switch it on or off |
 | GET | /api/promo_redemptions, /api/ride_price_lines | admin | the two tables for the Database tab |
 | GET | /api/reports/driver-earnings?month=YYYY-MM | admin | earnings report |
+
+## Search and languages
+
+- **Search everything (admin, Dispatch tab).** One box finds passengers, drivers, cars and rides at once: a name, a phone
+  number (any part of the digits), an email, a driver's license, a plate (`087BTR` finds `087 BTR 02`), a car model, a place
+  or `#12` for ride 12. Matches are highlighted; a click opens the row in the Database tab. The SQL uses `LIKE ?` with
+  parameters, and `%` / `_` are removed from the input. Tests: `test_search.py`.
+- **EN / RU / KZ.** `static/i18n.js` holds the dictionaries (the English text is the key) and patterns for texts with
+  numbers or names inside (`"3 paid rides"`, `"Where to, Aigerim?"`). Every screen of the three roles is translated;
+  people's names, places, car models, plates, promo codes and database column names stay as they are.
 
 ## Electronic receipts and student promo codes (migration 015)
 
