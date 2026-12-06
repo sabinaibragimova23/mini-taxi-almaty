@@ -543,6 +543,7 @@ async function loadBook() {
   state.savedFrom = undefined;   // load this passenger's saved places again
   await loadConditions().catch(() => {});
   $("#greeting").textContent = `Where to, ${state.me.name.split(" ")[0]}?`;
+  loadMyPromos().catch(() => {});
   
   // Добавляем чекбокс Eco Ride под блок выбора времени (если его еще нет)
   if (!$("#ecoFilterWrap")) {
@@ -605,6 +606,7 @@ async function renderActiveBanner() {
   setCount(active ? 1 : 0);
   if (hadActive && !active) {
     const done = rides.find(r => r.ride_id === hadActive);
+    if (done && done.status === "completed") setTimeout(() => showReceipt(done.ride_id).catch(() => {}), 600);
     if (done) toast(done.status === "completed" ? `Ride #${done.ride_id} completed, payment ${LABEL_TXT[done.last_payment_status] || ""}` : `Ride #${done.ride_id} ${LABEL_TXT[done.status]}`, done.last_payment_status === "failed");
   }
   hadActive = active ? active.ride_id : null;
@@ -756,9 +758,11 @@ async function syncRoute() {
         dropoff: state.dropoff, 
         car_class: state.carClass,
         eco_only: state.ecoOnly ? 1 : 0,
-        ...(state.when === "later" && state.pickupAt ? { pickup_at: state.pickupAt } : {}) 
+        ...(state.when === "later" && state.pickupAt ? { pickup_at: state.pickupAt } : {}),
+        ...(state.promo ? { promo_code: state.promo } : {})
       },
     });
+    renderPromoState(q);
     renderClassPick(q.classes);
     loadForecast().catch(() => {});
 
@@ -766,13 +770,9 @@ async function syncRoute() {
     const hasDiscount = Boolean(q.has_discount);
     const ridesLeft = 10 - (completedRides % 10);
 
+    // q.price comes from the server with the loyalty discount and the promo code already taken off
     let basePrice = Number(q.price) || 0;
-    let discountAmount = 0;
-
-    if (hasDiscount) {
-      discountAmount = Math.round(basePrice * 0.05);
-      basePrice -= discountAmount;
-    }
+    const discountAmount = hasDiscount ? Number(q.discount_amount) || 0 : 0;
 
     const unpaidPenalty = hasUnpaidPenalty ? calcLateCancelFee(basePrice) : 0;
     const driverComp = Math.round(unpaidPenalty * 0.75);
@@ -784,6 +784,9 @@ async function syncRoute() {
 
     if (hasDiscount) {
       linesHtml += `<li class="extra" style="color: #b45309;"><span>🎉 10th Ride Loyalty Discount (5%)</span><b>-${money(discountAmount)}</b></li>`;
+    }
+    if (q.promo) {
+      linesHtml += `<li class="discount promo-line"><span>${esc(q.promo.label)}</span><b>-${money(q.promo.discount)}</b></li>`;
     }
 
     const penaltyLine = unpaidPenalty > 0
@@ -1070,9 +1073,11 @@ $("#orderForm").addEventListener("submit", async e => {
         pickup: state.pickup, 
         dropoff: state.dropoff, 
         car_class: state.carClass,
-        eco_only: state.ecoOnly ? 1 : 0 
+        eco_only: state.ecoOnly ? 1 : 0,
+        ...(state.promo && state.promoOk ? { promo_code: state.promo } : {})
       } 
     });
+    clearPromo();
     
     const ecoBadgeText = Number(r.is_eco) === 1 ? " 🌱 Eco Ride" : "";
     toast(`Ride #${r.ride_id} booked · ${CLASS_INFO[r.car_class]?.name || ""}${ecoBadgeText}`);
@@ -1184,6 +1189,12 @@ async function loadMyRides() {
   if (document.querySelector(".rating-comment-form")) return;
   const s = state.me.stats;
   const active = rides.find(isActive);
+  // the ride the passenger was waiting for has just finished: show its receipt
+  if (state.myActiveId && !active) {
+    const done = rides.find(r => r.ride_id === state.myActiveId);
+    if (done && done.status === "completed") showReceipt(done.ride_id).catch(() => {});
+  }
+  state.myActiveId = active ? active.ride_id : null;
   setCount(active ? 1 : 0);
   $("#pStats").innerHTML = `
     <div class="stat"><b>${s.rides}</b><span>trips with MiniTaxi</span></div>
@@ -1212,7 +1223,7 @@ async function loadMyRides() {
       <td class="wrap">${esc(r.pickup_address)} → ${esc(r.dropoff_address)}</td>
       <td>${esc(r.driver_name)}</td>
       <td>${esc(r.car_model)} ${classTag(r.car_class)} ${Number(r.is_eco) === 1 ? '<span class="badge" style="background:#d1fae5; color:#065f46; font-size:10px; padding:2px 6px; border-radius:4px; margin-left:4px;">🌱 Eco</span>' : ''}</td>
-      <td><b>${money(r.price)}</b></td>
+      <td><b>${money(r.price)}</b>${r.status === "completed" ? `<br><button type="button" class="link receipt-link" data-receipt="${r.ride_id}">${t("Receipt")}</button>` : ""}</td>
       <td>${badge(r.status)}</td>
       <td>${r.last_payment_status ? badge(r.last_payment_status) + ` <span class="muted">${LABEL_TXT[r.last_payment_method]}</span>` : "—"}</td>
       <td>${r.status !== "completed" ? "—" : r.ride_rating
@@ -1589,6 +1600,7 @@ $("#condAdmin").addEventListener("click", async e => {
 
 async function loadPrices() {
   await renderCondAdmin();
+  renderPromoAdmin().catch(err => toast(err.message, true));
   const rules = await api("/api/fare_rules");
   const core = ["base", "per_km", "minimum"];
   $("#priceRules").innerHTML = `<thead><tr><th>Price</th><th>When it applies</th><th>Type</th><th>Amount</th><th>On</th><th>Last change</th><th></th></tr></thead><tbody>${
@@ -1984,6 +1996,9 @@ const TABLES = {
   conditions: { desc: "Traffic, accident and weather right now", cols: ["key", "value", "updated_at"], pk: "key", fk: {}, why: "Live city conditions that change the price and the trip time. Not linked to rides: a ride keeps the price saved at booking." },
   trusted_contacts: { desc: "Passengers' emergency contacts", cols: ["contact_id", "passenger_id", "name", "phone", "created_at"], pk: "contact_id", fk: { passenger_id: "PASSENGERS" }, why: "Safety Center: a passenger has up to 3 trusted people (1:M). The same phone twice for one passenger is refused by a UNIQUE rule." },
   complaints: { desc: "Complaints and SOS alerts", cols: ["complaint_id", "ride_id", "passenger_id", "category", "message", "status", "created_at", "resolved_at"], pk: "complaint_id", fk: { ride_id: "RIDES", passenger_id: "PASSENGERS" }, why: "Safety Center: a passenger reports a problem with one of their rides; SOS is an alert during a ride. A row is resolved exactly when resolved_at is set (CHECK)." },
+  ride_price_lines: { desc: "Receipt lines of every ride", cols: ["line_id", "ride_id", "position", "rule", "label", "kzt"], pk: "line_id", fk: { ride_id: "RIDES" }, why: "Every part of the price is saved at booking, so the electronic receipt shows exactly what was charged. A discount is a negative line. The lines of a ride add up to rides.price." },
+  promo_codes: { desc: "Promo codes, e.g. for students", cols: ["code", "description", "kind", "amount", "max_discount", "students_only", "uses_per_passenger", "valid_until", "active"], pk: "code", fk: {}, why: "The admin adds codes and switches them on/off. students_only codes need a university email. CHECK: upper-case code, percent at most 90." },
+  promo_redemptions: { desc: "Which passenger used which code", cols: ["redemption_id", "code", "passenger_id", "ride_id", "discount", "created_at"], pk: "redemption_id", fk: { code: "PROMO_CODES", passenger_id: "PASSENGERS", ride_id: "RIDES" }, why: "One code per ride (UNIQUE ride_id). Uses of a cancelled ride are given back." },
   payments: { desc: "Payment for each ride", cols: ["payment_id", "ride_id", "amount", "method", "payment_status", "paid_at"], pk: "payment_id", fk: { ride_id: "RIDES" }, why: "Payment can fail or happen later, so it has its own record." },
 };
 
@@ -2075,7 +2090,7 @@ async function renderSide(t, count, editRow) {
     <div class="why">${m.why}</div>
     ${fks.length ? `<strong style="font-size:13px">Foreign keys</strong><ul class="fk-list">${fks.map(([c, to]) => `<li>${c} → ${to}</li>`).join("")}</ul>` : ""}
     ${form ? `<form id="addForm" class="${editing ? "editing" : ""}"><strong style="display:block;margin-top:14px;font-size:13px">${formTitle}</strong>${form}${formBtn}</form>`
-      : `<p class="muted" style="font-size:13px">${{rides: "Records are created when a passenger books a ride.", conditions: "The admin changes these in the Prices tab. Weather can also come from the internet.", fare_rules: "The admin changes prices in the Prices tab.", driver_shifts: "A shift starts when a driver presses Go online.", saved_places: "Passengers add these on the Book page.", scheduled_rides: "Passengers book these with Later on the Book page.", ride_tips: "A passenger adds a tip after a completed ride.", trusted_contacts: "Passengers add these in the Safety Center.", complaints: "Passengers send these from the Safety Center (report or SOS)."}[t] || "Records are created when a driver completes a ride."}</p>`}`;
+      : `<p class="muted" style="font-size:13px">${{rides: "Records are created when a passenger books a ride.", conditions: "The admin changes these in the Prices tab. Weather can also come from the internet.", fare_rules: "The admin changes prices in the Prices tab.", driver_shifts: "A shift starts when a driver presses Go online.", saved_places: "Passengers add these on the Book page.", scheduled_rides: "Passengers book these with Later on the Book page.", ride_tips: "A passenger adds a tip after a completed ride.", trusted_contacts: "Passengers add these in the Safety Center.", complaints: "Passengers send these from the Safety Center (report or SOS).", ride_price_lines: "Saved when a passenger books a ride.", promo_codes: "The admin adds codes in the Prices tab.", promo_redemptions: "Saved when a passenger books with a promo code."}[t] || "Records are created when a driver completes a ride."}</p>`}`;
   if (editing) {                                     // fill the form with the record; password may stay empty
     const f = $("#addForm");
     for (const el of f.elements) {
@@ -2155,6 +2170,9 @@ const MATRIX = [
   ["DRIVER_SHIFTS", "No access", "Own shifts: go online / offline", "Read all, hours report"],
   ["TRUSTED_CONTACTS", "Own contacts: add, delete, send the trip", "No access", "Read all"],
   ["COMPLAINTS", "Own rides: report a problem, SOS during a ride", "No access", "Read all, mark resolved (Safety tab)"],
+  ["RIDE_PRICE_LINES", "Own rides: electronic receipt", "Own rides: electronic receipt", "Read all"],
+  ["PROMO_CODES", "Active codes: see and use (students only codes need a university email)", "No access", "Read all, add, switch on/off"],
+  ["PROMO_REDEMPTIONS", "Own uses (uses left)", "No access", "Read all"],
   ["PAYMENTS", "Own rides: pay again by card", "Own rides: create payment (cash/card)", "Read all, reports"],
 ];
 const AREAS = [
@@ -2233,6 +2251,159 @@ $("#resetBtn").addEventListener("click", async () => {
   await api("/api/reset", { method: "POST" });
   toast("Demo data restored");
   show(state.view);
+});
+
+/* =========================== PROMO CODES (passenger, Student 4) =========================== */
+state.promo = "";        // the code the passenger applied
+state.promoOk = false;   // the server accepted it for this route
+
+function renderPromoState(q) {
+  const msg = $("#promoMsg");
+  if (!state.promo) { msg.className = "promo-msg"; msg.innerHTML = ""; state.promoOk = false; return; }
+  if (q && q.promo) {
+    state.promoOk = true;
+    msg.className = "promo-msg ok";
+    msg.innerHTML = `✓ <b>${esc(q.promo.code)}</b> ${t("applied")}: −${money(q.promo.discount)} <button type="button" class="link" id="promoRemove">${t("Remove")}</button>`;
+  } else if (q && q.promo_error) {
+    state.promoOk = false;
+    msg.className = "promo-msg err";
+    msg.innerHTML = `${esc(q.promo_error)} <button type="button" class="link" id="promoRemove">${t("Remove")}</button>`;
+  }
+}
+
+function clearPromo() {
+  state.promo = ""; state.promoOk = false;
+  $("#promoInput").value = "";
+  renderPromoState(null);
+  loadMyPromos().catch(() => {});
+}
+
+function applyPromo(code) {
+  code = String(code || "").trim().toUpperCase();
+  if (!code) return clearPromo();
+  state.promo = code;
+  $("#promoInput").value = code;
+  if (!state.pickup || !state.dropoff) {
+    const msg = $("#promoMsg");
+    msg.className = "promo-msg";
+    msg.textContent = t("Choose a route: the discount is shown with the price.");
+    return;
+  }
+  syncRoute();
+}
+
+async function loadMyPromos() {
+  if (state.me?.role !== "passenger") return;
+  const d = await api("/api/my/promos");
+  const why = p => p.uses_left === 0 ? t("used") : p.students_only && !d.student ? t("students only") : "";
+  $("#promoChips").innerHTML = !d.promos.length ? "" : `<span class="promo-label">${d.student ? t("Student account · your codes:") : t("Promo codes:")}</span>`
+    + d.promos.map(p => `<button type="button" class="promo-chip ${p.available ? "" : "off"} ${p.students_only ? "student" : ""}"
+        ${p.available ? `data-promo="${esc(p.code)}"` : "disabled"} title="${esc(p.description)}">
+        <b>${esc(p.code)}</b><small>${p.available ? esc(p.description) : why(p)}</small></button>`).join("");
+}
+
+$("#promoApply").addEventListener("click", () => applyPromo($("#promoInput").value));
+$("#promoInput").addEventListener("keydown", e => {
+  if (e.key === "Enter") { e.preventDefault(); applyPromo(e.target.value); }
+});
+$("#promoBox").addEventListener("click", e => {
+  if (e.target.closest("#promoRemove")) { clearPromo(); syncRoute(); return; }
+  const chip = e.target.closest("[data-promo]");
+  if (chip) applyPromo(chip.dataset.promo);
+});
+
+/* =========================== ELECTRONIC RECEIPT (Student 4) =========================== */
+const PAY_TXT = { cash: "cash", card: "card" };
+
+async function showReceipt(rideId) {
+  const r = await api(`/api/rides/${rideId}/receipt`);
+  const row = (label, kzt, cls = "") => `<tr class="${cls}"><td>${esc(label)}</td><td>${kzt < 0 ? "−" + money(-kzt) : money(kzt)}</td></tr>`;
+  const meta = (k, v) => v ? `<div><dt>${t(k)}</dt><dd>${v}</dd></div>` : "";
+  $("#receiptBody").innerHTML = `<div class="receipt">
+    <div class="rc-head">
+      <div class="rc-brand">MiniTaxi<small>Almaty</small></div>
+      <div class="rc-no"><b>${esc(r.receipt_no)}</b><span>${esc(r.issued_at)}</span></div>
+    </div>
+    <h2 id="receiptTitle">${t("Electronic receipt")}</h2>
+    <div class="rc-route"><span class="dot a"></span><b>${esc(r.pickup)}</b><span class="rc-arrow">→</span><span class="dot b"></span><b>${esc(r.dropoff)}</b></div>
+    <dl class="rc-meta">
+      ${meta("Booked", esc(r.booked_at))}
+      ${meta("Trip started", esc(r.trip_started_at || ""))}
+      ${meta("Trip finished", esc(r.trip_finished_at || ""))}
+      ${meta("Distance", r.distance_km ? r.distance_km + " km" : "")}
+      ${meta("Trip time", r.trip_minutes ? r.trip_minutes + " min" : "")}
+      ${meta("Passenger", esc(r.passenger))}
+      ${meta("Driver", esc(r.driver))}
+      ${meta("Car", `${esc(r.car.model)}${r.car.color ? ", " + esc(r.car.color) : ""} · ${t(r.car.class)}`)}
+      ${meta("Plate", plate(r.car.plate))}
+    </dl>
+    <table class="rc-lines">
+      <thead><tr><th>${t("Price breakdown")}</th><th>₸</th></tr></thead>
+      <tbody>
+        ${r.lines.map(l => row(l.label, l.kzt)).join("")}
+        ${r.discounts.length ? row(t("Subtotal"), r.subtotal, "sub") + r.discounts.map(l => row(l.label, l.kzt, "disc")).join("") : ""}
+        ${row(t("Fare"), r.fare, "sub")}
+        ${r.tip ? row(t("Tip for the driver"), r.tip) : ""}
+      </tbody>
+      <tfoot><tr><td>${t("Total paid")}</td><td>${money(r.total_paid)}</td></tr></tfoot>
+    </table>
+    <div class="rc-pay">${r.payment
+      ? `${t("Payment")}: <b>${t(PAY_TXT[r.payment.method] || r.payment.method)}</b> · ${badge(r.payment.status)} <span class="muted">${esc(r.payment.paid_at || "")}</span>`
+      : `<span class="muted">${t("No payment recorded yet")}</span>`}
+      ${r.discount_total ? `<span class="rc-saved">${t("You saved")} ${money(r.discount_total)}</span>` : ""}</div>
+    ${r.recalculated ? `<p class="rc-note">${t("This ride was booked before receipts were saved: the breakdown is recalculated with the prices of that time.")}</p>` : ""}
+    <p class="rc-foot">${t("Thank you for riding with MiniTaxi! Prices in tenge (KZT). Student project: not a fiscal receipt.")}</p>
+  </div>`;
+  const dlg = $("#receiptDialog");
+  if (!dlg.open) dlg.showModal();
+}
+
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-receipt]");
+  if (b) showReceipt(b.dataset.receipt).catch(err => toast(err.message, true));
+});
+["#receiptClose", "#receiptClose2"].forEach(sel => $(sel).addEventListener("click", () => $("#receiptDialog").close()));
+$("#receiptDialog").addEventListener("click", e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+$("#receiptPrint").addEventListener("click", () => {
+  $("#printArea").innerHTML = $("#receiptBody").innerHTML;
+  window.print();
+});
+
+/* =========================== ADMIN: PROMO CODES =========================== */
+async function renderPromoAdmin() {
+  const list = await api("/api/promo_codes");
+  const disc = c => c.kind === "percent" ? `${c.amount}%${c.max_discount ? ` · ${t("up to")} ${money(c.max_discount)}` : ""}` : money(c.amount);
+  $("#promoTable").innerHTML = `<thead><tr><th>${t("Code")}</th><th>${t("Description")}</th><th>${t("Discount")}</th><th>${t("For")}</th>
+    <th>${t("Uses per passenger")}</th><th>${t("Valid until")}</th><th>${t("Used")}</th><th>${t("On")}</th></tr></thead><tbody>${
+    list.map(c => `<tr class="${c.active ? "" : "muted-row"}">
+      <td><code class="promo-code">${esc(c.code)}</code></td>
+      <td class="wrap">${esc(c.description)}</td>
+      <td><b>${disc(c)}</b></td>
+      <td>${c.students_only ? `<span class="tag student">${t("Students")}</span>` : t("Everyone")}</td>
+      <td>${c.uses_per_passenger}</td>
+      <td>${esc(c.valid_until || "—")}</td>
+      <td>${c.used} · ${money(c.given_kzt)}</td>
+      <td><input type="checkbox" class="active-input" data-promo-toggle="${esc(c.code)}" ${c.active ? "checked" : ""} aria-label="${t("Switch")} ${esc(c.code)}"></td>
+    </tr>`).join("")}</tbody>`;
+}
+$("#promoTable").addEventListener("change", async e => {
+  const b = e.target.closest("[data-promo-toggle]");
+  if (!b) return;
+  try { await api(`/api/promo_codes/${encodeURIComponent(b.dataset.promoToggle)}/toggle`, { method: "POST" }); renderPromoAdmin(); }
+  catch (err) { toast(err.message, true); }
+});
+$("#promoNew").addEventListener("submit", async e => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    await api("/api/promo_codes", { method: "POST", body: {
+      code: f.code.value, kind: f.kind.value, amount: f.amount.value, max_discount: f.max_discount.value,
+      uses_per_passenger: f.uses_per_passenger.value, valid_until: f.valid_until.value,
+      students_only: f.students_only.checked, description: f.description.value } });
+    toast(`${t("Promo code")} ${f.code.value.toUpperCase()} ${t("added")}`);
+    f.reset();
+    renderPromoAdmin();
+  } catch (err) { toast(err.message, true); }
 });
 
 /* =========================== ALMATY CLOCK (header) =========================== */

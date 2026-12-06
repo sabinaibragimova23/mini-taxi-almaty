@@ -1,4 +1,8 @@
 erDiagram
+    RIDES ||--o{ RIDE_PRICE_LINES : "has receipt lines"
+    PROMO_CODES ||--o{ PROMO_REDEMPTIONS : "is used in"
+    PASSENGERS ||--o{ PROMO_REDEMPTIONS : "uses"
+    RIDES ||--o| PROMO_REDEMPTIONS : "gets"
     PASSENGERS ||--o{ TRUSTED_CONTACTS : "trusts"
     PASSENGERS ||--o{ COMPLAINTS : "reports"
     RIDES ||--o{ COMPLAINTS : "is reported in"
@@ -125,4 +129,33 @@ erDiagram
         TEXT status "open or resolved"
         TEXT created_at "NOT NULL"
         TEXT resolved_at "set when resolved"
+    }
+
+    RIDE_PRICE_LINES {
+        INTEGER line_id PK
+        INTEGER ride_id FK "to RIDES"
+        INTEGER position "UNIQUE per ride"
+        TEXT rule "fare rule, loyalty, promo"
+        TEXT label "NOT NULL"
+        INTEGER kzt "negative for a discount"
+    }
+
+    PROMO_CODES {
+        TEXT code PK "UPPER CASE"
+        TEXT description "NOT NULL"
+        TEXT kind "percent or fixed"
+        INTEGER amount "percent at most 90"
+        INTEGER max_discount "cap, optional"
+        INTEGER students_only "0 or 1"
+        INTEGER uses_per_passenger ">= 1"
+        TEXT valid_until "optional"
+        INTEGER active "0 or 1"
+    }
+
+    PROMO_REDEMPTIONS {
+        INTEGER redemption_id PK
+        TEXT code FK "to PROMO_CODES"
+        INTEGER passenger_id FK "to PASSENGERS"
+        INTEGER ride_id FK "UNIQUE, to RIDES"
+        INTEGER discount "> 0"
     }

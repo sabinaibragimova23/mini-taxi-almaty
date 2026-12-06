@@ -139,6 +139,14 @@
         </div>
         <div class="class-pick" id="classPick" aria-label="Car class"></div>
         <div class="quote" id="quoteBox"><div class="quote-empty">Choose a route to see the price</div></div>
+        <div class="promo-box" id="promoBox">
+          <div class="promo-row">
+            <input type="text" id="promoInput" maxlength="20" autocomplete="off" spellcheck="false" placeholder="Promo code" aria-label="Promo code">
+            <button type="button" class="btn ghost small" id="promoApply">Apply</button>
+          </div>
+          <p class="promo-msg" id="promoMsg" aria-live="polite"></p>
+          <div class="promo-chips" id="promoChips"></div>
+        </div>
         <button class="btn primary big" type="submit" id="orderBtn">Book a taxi</button>
         <p class="hint">Pay by cash or card at the end of the ride.</p>
         <button type="button" class="btn ghost prices-btn" id="pricesBtn">See all prices and extra charges</button>
@@ -164,6 +172,21 @@
       <div class="card table-wrap"><table class="data" id="priceRules"></table></div>
       <div class="card side" id="priceExample"></div>
     </div>
+    <div class="section-head"><h2>Promo codes</h2>
+      <p class="muted">Student codes work only for passengers with a university email (@kbtu.kz, @…edu.kz, @stud.satbayev.university…).</p></div>
+    <div class="card table-wrap"><table class="data" id="promoTable"></table></div>
+    <form class="card promo-new" id="promoNew" autocomplete="off">
+      <strong>New promo code</strong>
+      <input type="text" name="code" maxlength="20" placeholder="CODE, e.g. KBTU30" aria-label="Code" required>
+      <select name="kind" aria-label="Kind"><option value="percent">% off</option><option value="fixed">₸ off</option></select>
+      <input type="number" name="amount" min="1" placeholder="Amount" aria-label="Amount" required>
+      <input type="number" name="max_discount" min="1" placeholder="Cap ₸ (optional)" aria-label="Cap">
+      <input type="number" name="uses_per_passenger" min="1" value="1" aria-label="Uses per passenger" title="Uses per passenger">
+      <input type="date" name="valid_until" aria-label="Valid until" title="Valid until (optional)">
+      <label class="check"><input type="checkbox" name="students_only" checked> Students only</label>
+      <input type="text" name="description" maxlength="120" placeholder="Description (optional)" aria-label="Description">
+      <button class="btn primary small">Add code</button>
+    </form>
   </section>
 
   <section class="view" id="view-myrides">
@@ -320,6 +343,9 @@
       <button data-t="scheduled_rides">SCHEDULED_RIDES</button>
       <button data-t="trusted_contacts">TRUSTED_CONTACTS</button>
       <button data-t="complaints">COMPLAINTS</button>
+      <button data-t="ride_price_lines">RIDE_PRICE_LINES</button>
+      <button data-t="promo_codes">PROMO_CODES</button>
+      <button data-t="promo_redemptions">PROMO_REDEMPTIONS</button>
     </div>
     <div class="db-grid">
       <div class="card table-wrap"><table class="data mono" id="dbTable"></table></div>
@@ -439,6 +465,15 @@
   <div class="forecast" id="forecastBox"></div>
 </dialog>
 
+<dialog id="receiptDialog" class="receipt-dialog" aria-labelledby="receiptTitle">
+  <button type="button" class="dialog-close" id="receiptClose" aria-label="Close">×</button>
+  <div id="receiptBody"></div>
+  <div class="receipt-actions">
+    <button type="button" class="btn primary" id="receiptPrint">Print / Save as PDF</button>
+    <button type="button" class="btn ghost" id="receiptClose2">Close</button>
+  </div>
+</dialog>
+<div id="printArea" aria-hidden="true"></div>
 <dialog id="modal"><form method="dialog" id="modalForm"></form></dialog>
 <div class="toast" id="toast" role="status"></div>
 
