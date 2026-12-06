@@ -2012,6 +2012,7 @@ $("#erd").addEventListener("click", e => { const b = e.target.closest(".erd-box"
 $("#tableTabs").addEventListener("click", e => { const b = e.target.closest("button"); if (b) { state.table = b.dataset.t; loadTable(); } });
 
 async function loadTable(flashId) {
+  if (flashId === undefined && state.flashOnce) { flashId = state.flashOnce; state.flashOnce = null; }   // opened from Search
   const t = state.table, m = TABLES[t];
   $$("#tableTabs button").forEach(b => b.classList.toggle("active", b.dataset.t === t));
   renderErd();
@@ -2177,7 +2178,7 @@ const MATRIX = [
 ];
 const AREAS = [
   { t: "Systems Analysis & Requirements", r: "Users, problems, requirements, business rules", li: ["Main action: a passenger books a ride", "Roles: passenger, driver, admin", "A driver has only one active ride at a time", "A passenger has only one active ride at a time"] },
-  { t: "Data & Database", r: "ERD, entities, relationships, SQL", li: ["5 tables: PASSENGERS, DRIVERS, CARS, RIDES, PAYMENTS", "PK, FK and CHECK constraints in schema.sql", "The Database tab shows the live tables"] },
+  { t: "Data & Database", r: "ERD, entities, relationships, SQL", li: ["16 tables, from PASSENGERS, DRIVERS, CARS, RIDES and PAYMENTS to promo codes and receipts", "PK, FK and CHECK constraints in schema.sql", "The Database tab shows the live tables"] },
   { t: "Application & Development", r: "Core functionality, business logic, UI", li: ["Flask API (app.py) + three role interfaces", "Prices come from the FARE_RULES table", "The admin changes them in the Prices panel", "The free driver with the best rating is assigned"] },
   { t: "Architecture & Security", r: "Architecture, roles, access control, security", li: ["Browser → REST API → SQLite", "Signed login token, role checked on every request", "Users touch only their own rides (403 otherwise)", "Completing a ride + payment is one transaction"] },
   { t: "Testing, Analytics & Integration", r: "Testing, reports/KPIs, system quality", li: ["Report: driver earnings per month → bonuses", "Finding unpaid rides", "queries.sql: queries for the presentation", "Tests: all drivers busy → 409, wrong role → 403"] },
@@ -2251,6 +2252,56 @@ $("#resetBtn").addEventListener("click", async () => {
   await api("/api/reset", { method: "POST" });
   toast("Demo data restored");
   show(state.view);
+});
+
+/* =========================== ADMIN: SEARCH EVERYTHING (Student 4) =========================== */
+/* One box for 4 kinds of data: passengers, drivers, cars, rides. GET /api/search?q=... (admin only).
+   A click opens the row in the Database tab. */
+function markHit(text, q) {
+  const s = String(text ?? "");
+  const words = q.trim().split(/\s+/).filter(w => w.length >= 2).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!words.length) return esc(s);
+  return esc(s).replace(new RegExp("(" + words.map(w => esc(w)).join("|") + ")", "gi"), "<mark>$1</mark>");
+}
+
+async function runGlobalSearch() {
+  const q = $("#globalSearch").value.trim();
+  const box = $("#gsResults");
+  $("#gsHint").hidden = q.length >= 2;
+  if (q.length < 2) { box.innerHTML = ""; return; }
+  const d = await api("/api/search?q=" + encodeURIComponent(q));
+  if ($("#globalSearch").value.trim() !== q) return;          // the admin kept typing: an older answer
+  const group = (title, icon, items, render) => items.length ? `
+    <div class="gs-group"><h4>${icon}${t(title)} <span>${items.length}</span></h4>${items.map(render).join("")}</div>` : "";
+  const ico = p => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">${p}</svg>`;
+  box.innerHTML = !d.total ? `<div class="gs-empty">${t("Nothing found for")} “${esc(q)}”</div>` :
+    group("Passengers", ico('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>'), d.passengers, p => `
+      <button type="button" class="gs-item" data-open="passengers" data-id="${p.passenger_id}">
+        <b>${markHit(p.full_name, q)}</b><small>${markHit(p.phone, q)}${p.email ? " · " + markHit(p.email, q) : ""}</small></button>`)
+    + group("Drivers", ico('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v6M4.5 16.5l5-3M19.5 16.5l-5-3"/>'), d.drivers, r => `
+      <button type="button" class="gs-item" data-open="drivers" data-id="${r.driver_id}">
+        <b>${markHit(r.full_name, q)} <span class="stars">★ ${Number(r.rating).toFixed(1)}</span></b><small>${markHit(r.phone, q)} · ${markHit(r.license_number, q)}</small></button>`)
+    + group("Cars", ico('<path d="M3 13l2-5a2 2 0 0 1 2-1.3h10A2 2 0 0 1 19 8l2 5v4h-2a2 2 0 0 1-4 0H9a2 2 0 0 1-4 0H3z"/>'), d.cars, c => `
+      <button type="button" class="gs-item" data-open="cars" data-id="${c.car_id}">
+        <b>${plate(c.plate_number)} ${markHit(c.model, q)}</b><small>${markHit(c.color || "", q)} · ${t((CLASS_INFO[c.car_class] || {}).name || c.car_class)} · ${esc(c.driver_name)}</small></button>`)
+    + group("Rides", ico('<path d="M5 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM19 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"/><path d="M7 17h6a3 3 0 0 0 0-6h-2a3 3 0 0 1 0-6h6"/>'), d.rides, r => `
+      <button type="button" class="gs-item" data-open="rides" data-id="${r.ride_id}">
+        <b>#${r.ride_id} ${markHit(r.pickup_address, q)} → ${markHit(r.dropoff_address, q)}</b>
+        <small>${esc(String(r.start_time).slice(0, 16))} · ${markHit(r.passenger_name, q)} · ${markHit(r.driver_name, q)} · ${badge(r.status)} ${money(r.price)}</small></button>`);
+}
+
+let gsTimer;
+$("#globalSearch").addEventListener("input", () => {
+  clearTimeout(gsTimer);
+  gsTimer = setTimeout(() => runGlobalSearch().catch(err => toast(err.message, true)), 220);
+});
+$("#gsResults").addEventListener("click", async e => {
+  const b = e.target.closest("[data-open]");
+  if (!b) return;
+  state.table = b.dataset.open;
+  state.flashOnce = b.dataset.id;
+  show("db");
+  setTimeout(() => $("#dbTable tr.flash")?.scrollIntoView({ behavior: "smooth", block: "center" }), 700);
 });
 
 /* =========================== PROMO CODES (passenger, Student 4) =========================== */
@@ -2424,7 +2475,9 @@ function tickClock() {
   const box = $("#almatyClock");
   if (box && !tickClock.titled) {
     try {
-      box.title = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Almaty", weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date()) + " · Almaty time (UTC+5)";
+      const locale = { ru: "ru-RU", kz: "kk-KZ" }[window.getLanguage?.()] || "en-GB";   // date in the chosen language
+      box.title = new Intl.DateTimeFormat(locale, { timeZone: "Asia/Almaty", weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date())
+        + " · " + t("Almaty time (UTC+5)");
     } catch { /* keep the default title */ }
     tickClock.titled = true;
     setTimeout(() => { tickClock.titled = false; }, 60000);   // refresh the date once a minute
@@ -2432,6 +2485,7 @@ function tickClock() {
 }
 tickClock();
 setInterval(tickClock, 1000);
+document.addEventListener("languagechange", () => { tickClock.titled = false; tickClock(); });
 
 /* =========================== PASSENGER: SAFETY CENTER (Student 4) =========================== */
 const COMPLAINT_TXT = { sos: "SOS", unsafe_driving: "Unsafe driving", behavior: "Driver behaviour", car: "Car problem", route: "Wrong route", price: "Price problem", other: "Other" };

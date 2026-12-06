@@ -1429,3 +1429,23 @@ tr.muted-row td { opacity: .55; }
 [data-theme="dark"] .promo-code { background: #3a3321; color: #f0954f; }
 [data-theme="dark"] .rc-saved { background: #17352a; }
 [data-theme="dark"] .rc-note { background: #2a2219; }
+
+/* =========================== Admin: search everything =========================== */
+.global-search { padding: 16px 18px; margin-bottom: 16px; }
+.gs-field { display: flex; align-items: center; gap: 10px; border: 1.5px solid var(--line); border-radius: 14px; padding: 4px 6px 4px 14px; background: var(--card); }
+.gs-field:focus-within { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(68,114,196,.15); }
+.gs-field svg { width: 20px; height: 20px; color: var(--muted); flex: none; }
+.gs-field input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; padding: 10px 4px; font: inherit; font-size: 15px; color: inherit; }
+.gs-hint { font-size: 12.5px; margin-top: 8px; }
+.gs-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
+.gs-results:not(:empty) { margin-top: 14px; }
+.gs-group h4 { display: flex; align-items: center; gap: 7px; margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.gs-group h4 svg { width: 15px; height: 15px; }
+.gs-group h4 span { background: var(--blue-soft); color: var(--navy); border-radius: 999px; padding: 0 7px; font-size: 11px; }
+.gs-item { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; padding: 9px 11px; margin-bottom: 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); cursor: pointer; }
+.gs-item:hover { border-color: var(--blue); background: var(--blue-soft); }
+.gs-item b { font-size: 14px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.gs-item small { color: var(--muted); font-size: 12.5px; }
+.gs-item mark { background: #ffe9a8; color: inherit; border-radius: 3px; padding: 0 1px; }
+.gs-empty { color: var(--muted); padding: 10px 4px; }
+[data-theme="dark"] .gs-item mark { background: #6b5317; }
