@@ -137,3 +137,14 @@ CREATE INDEX IF NOT EXISTS idx_scheduled_due ON scheduled_rides(status, pickup_a
 -- one passenger can't book two rides for the same minute
 CREATE UNIQUE INDEX IF NOT EXISTS one_schedule_per_time
     ON scheduled_rides(passenger_id, pickup_at) WHERE status = 'waiting';
+
+CREATE TABLE IF NOT EXISTS cars (
+    car_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    driver_id INTEGER NOT NULL REFERENCES drivers(driver_id),
+    plate_number TEXT NOT NULL UNIQUE,
+    model TEXT NOT NULL,
+    color TEXT,
+    car_class TEXT NOT NULL DEFAULT 'economy',
+    is_eco INTEGER NOT NULL DEFAULT 0,
+    CHECK (car_class IN ('economy','comfort','minivan','business'))
+);
