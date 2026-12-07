@@ -1464,3 +1464,20 @@ tr.muted-row td { opacity: .55; }
 .address-search-results { display: grid; gap: 6px; margin: 6px 0 12px; }
 .address-result { display: block; width: 100%; text-align: left; padding: 10px 12px; border: 1px solid var(--line, #d8dee8); border-radius: 9px; background: var(--card, #fff); color: inherit; cursor: pointer; }
 .address-result:hover, .address-result:focus { border-color: var(--accent, #4472C4); background: var(--blue-soft, #e6eefb); }
+
+/* =========================== Inputs and dialogs readable in both themes =========================== */
+/* The page decides light or dark itself (data-theme). Without this, a computer in dark mode painted
+   dialogs dark with white text while our inputs stayed white: white text on a white field. */
+:root { color-scheme: light; }
+[data-theme="dark"] { color-scheme: dark; }
+dialog { background: var(--card); color: var(--ink); }
+select, input, textarea { color: var(--ink); }
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
+input[type=search], input[type=date], input[type=time], input[type=datetime-local], input[type=url], textarea {
+  background: var(--card); border: 1.5px solid var(--line); border-radius: 12px; }
+[data-theme="dark"] input, [data-theme="dark"] select, [data-theme="dark"] textarea {
+  background: #101a2b; color: var(--ink); border-color: var(--line); }
+[data-theme="dark"] input:-webkit-autofill { -webkit-text-fill-color: var(--ink); -webkit-box-shadow: 0 0 0 40px #101a2b inset; caret-color: var(--ink); }
+input:-webkit-autofill { -webkit-text-fill-color: var(--ink); caret-color: var(--ink); }
+[data-theme="dark"] .gs-field input, [data-theme="dark"] .promo-row input { background: transparent; }
+[data-theme="dark"] .gs-field { background: #101a2b; }
