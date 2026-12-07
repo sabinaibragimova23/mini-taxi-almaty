@@ -1388,14 +1388,220 @@
     ]
   };
 
+
+  /* Proper nouns inside any text: places, demo people, car colours ("ride #5 · KBTU → Medeu").
+     Applied after the dictionary and the patterns. The logged-in user's own Latin name is added
+     automatically (i18nAddNames), transliterated to Cyrillic. */
+  const NAMES = {
+    ru: {
+      "Almaty Airport": "Аэропорт Алматы",
+      "Almaty-1 Station": "Вокзал Алматы-1",
+      "Almaty-2 Station": "Вокзал Алматы-2",
+      "Green Bazaar": "Зелёный базар",
+      "Panfilov Park": "Парк Панфиловцев",
+      "Arbat (Zhibek Zholy St)": "Арбат (ул. Жибек Жолы)",
+      "KBTU (59 Tole Bi St)": "КБТУ (ул. Толе би, 59)",
+      "Republic Square": "Площадь Республики",
+      "Dostyk Plaza": "Достык Плаза",
+      "Kok-Tobe": "Кок-Тобе",
+      "Satbayev University": "Университет Сатпаева",
+      "Central Stadium": "Центральный стадион",
+      "Al-Farabi KazNU": "КазНУ им. аль-Фараби",
+      "Esentai Mall": "Есентай Молл",
+      "Botanical Garden": "Ботанический сад",
+      "Mega Alma-Ata Mall": "ТРЦ Мега Алма-Ата",
+      "Sairan Lake": "Озеро Сайран",
+      "Almaty Arena": "Алматы Арена",
+      "Medeu": "Медеу",
+      "Shymbulak": "Шымбулак",
+      "Almaty": "Алматы",
+      "Turksib": "Турксиб",
+      "Almaly": "Алмалы",
+      "Bostandyk": "Бостандык",
+      "Auezov": "Ауэзов",
+      "Alatau": "Алатау",
+      "Medeu district": "Медеуский район",
+      "Aigerim Seitova": "Айгерим Сейтова",
+      "Daniyar Abenov": "Данияр Абенов",
+      "Madina Zhumabayeva": "Мадина Жумабаева",
+      "Arman Kassymov": "Арман Касымов",
+      "Aliya Nurlanova": "Алия Нурланова",
+      "Timur Kim": "Тимур Ким",
+      "Sabina Utegen": "Сабина Утеген",
+      "Yerlan Omarov": "Ерлан Омаров",
+      "Bauyrzhan Tulegenov": "Бауыржан Тулегенов",
+      "Nursultan Issayev": "Нурсултан Исаев",
+      "Yerzhan Mussin": "Ержан Мусин",
+      "Gulnara Akhmetova": "Гульнара Ахметова",
+      "Ruslan Pak": "Руслан Пак",
+      "Askhat Baizhanov": "Асхат Байжанов",
+      "Aigerim": "Айгерим",
+      "Daniyar": "Данияр",
+      "Madina": "Мадина",
+      "Arman": "Арман",
+      "Aliya": "Алия",
+      "Timur": "Тимур",
+      "Sabina": "Сабина",
+      "Yerlan": "Ерлан",
+      "Bauyrzhan": "Бауыржан",
+      "Nursultan": "Нурсултан",
+      "Yerzhan": "Ержан",
+      "Gulnara": "Гульнара",
+      "Ruslan": "Руслан",
+      "Askhat": "Асхат",
+      "silver": "серебристый",
+      "white": "белый",
+      "black": "чёрный",
+      "blue": "синий",
+      "gray": "серый",
+      "grey": "серый",
+      "red": "красный",
+      "beige": "бежевый",
+      "dark blue": "тёмно-синий",
+      "green": "зелёный",
+      "brown": "коричневый",
+      "pearl white": "перламутровый"
+},
+    kz: {
+      "Almaty Airport": "Алматы әуежайы",
+      "Almaty-1 Station": "Алматы-1 вокзалы",
+      "Almaty-2 Station": "Алматы-2 вокзалы",
+      "Green Bazaar": "Көк базар",
+      "Panfilov Park": "Панфиловшылар саябағы",
+      "Arbat (Zhibek Zholy St)": "Арбат (Жібек жолы к-сі)",
+      "KBTU (59 Tole Bi St)": "ҚБТУ (Төле би к-сі, 59)",
+      "Republic Square": "Республика алаңы",
+      "Dostyk Plaza": "Достық Плаза",
+      "Kok-Tobe": "Көктөбе",
+      "Satbayev University": "Сәтбаев университеті",
+      "Central Stadium": "Орталық стадион",
+      "Al-Farabi KazNU": "Әл-Фараби атындағы ҚазҰУ",
+      "Esentai Mall": "Есентай Молл",
+      "Botanical Garden": "Ботаникалық бақ",
+      "Mega Alma-Ata Mall": "Мега Алма-Ата СОО",
+      "Sairan Lake": "Сайран көлі",
+      "Almaty Arena": "Алматы Арена",
+      "Medeu": "Медеу",
+      "Shymbulak": "Шымбұлақ",
+      "Almaty": "Алматы",
+      "Turksib": "Түрксіб",
+      "Almaly": "Алмалы",
+      "Bostandyk": "Бостандық",
+      "Auezov": "Әуезов",
+      "Alatau": "Алатау",
+      "Medeu district": "Медеу ауданы",
+      "Aigerim Seitova": "Әйгерім Сейтова",
+      "Daniyar Abenov": "Данияр Әбенов",
+      "Madina Zhumabayeva": "Мадина Жұмабаева",
+      "Arman Kassymov": "Арман Қасымов",
+      "Aliya Nurlanova": "Әлия Нұрланова",
+      "Timur Kim": "Тимур Ким",
+      "Sabina Utegen": "Сабина Өтеген",
+      "Yerlan Omarov": "Ерлан Омаров",
+      "Bauyrzhan Tulegenov": "Бауыржан Төлегенов",
+      "Nursultan Issayev": "Нұрсұлтан Исаев",
+      "Yerzhan Mussin": "Ержан Мұсин",
+      "Gulnara Akhmetova": "Гүлнара Ахметова",
+      "Ruslan Pak": "Руслан Пак",
+      "Askhat Baizhanov": "Асхат Байжанов",
+      "Aigerim": "Әйгерім",
+      "Daniyar": "Данияр",
+      "Madina": "Мадина",
+      "Arman": "Арман",
+      "Aliya": "Әлия",
+      "Timur": "Тимур",
+      "Sabina": "Сабина",
+      "Yerlan": "Ерлан",
+      "Bauyrzhan": "Бауыржан",
+      "Nursultan": "Нұрсұлтан",
+      "Yerzhan": "Ержан",
+      "Gulnara": "Гүлнара",
+      "Ruslan": "Руслан",
+      "Askhat": "Асхат",
+      "silver": "күміс түсті",
+      "white": "ақ",
+      "black": "қара",
+      "blue": "көк",
+      "gray": "сұр",
+      "grey": "сұр",
+      "red": "қызыл",
+      "beige": "бежевый",
+      "dark blue": "қою көк",
+      "green": "жасыл",
+      "brown": "қоңыр",
+      "pearl white": "інжу ақ"
+}
+  };
+  // surnames alone (a search result can split a name: "Aig" + "erim Seitova")
+  Object.assign(NAMES.ru, {"Seitova": "Сейтова", "Abenov": "Абенов", "Zhumabayeva": "Жумабаева", "Kassymov": "Касымов", "Nurlanova": "Нурланова", "Kim": "Ким", "Utegen": "Утеген", "Omarov": "Омаров", "Tulegenov": "Тулегенов", "Issayev": "Исаев", "Mussin": "Мусин", "Akhmetova": "Ахметова", "Pak": "Пак", "Baizhanov": "Байжанов"});
+  Object.assign(NAMES.kz, {"Seitova": "Сейтова", "Abenov": "Әбенов", "Zhumabayeva": "Жұмабаева", "Kassymov": "Қасымов", "Nurlanova": "Нұрланова", "Kim": "Ким", "Utegen": "Өтеген", "Omarov": "Омаров", "Tulegenov": "Төлегенов", "Issayev": "Исаев", "Mussin": "Мұсин", "Akhmetova": "Ахметова", "Pak": "Пак", "Baizhanov": "Байжанов"});
+  Object.assign(NAMES.ru, {"Economy": "Эконом", "Comfort": "Комфорт", "Minivan": "Минивэн", "Business": "Бизнес", "🌱 Eco Ride": "🌱 Эко-поездка"});
+  Object.assign(NAMES.kz, {"Economy": "Эконом", "Comfort": "Комфорт", "Minivan": "Минивэн", "Business": "Бизнес", "🌱 Eco Ride": "🌱 Эко-сапар"});
+  const nameRe = {};
+  function buildNameRe(lang) {
+    const keys = Object.keys(NAMES[lang] || {}).sort((a, b) => b.length - a.length)
+      .map(k => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    nameRe[lang] = keys.length ? new RegExp("(?<![A-Za-z0-9@._-])(" + keys.join("|") + ")(?![A-Za-z0-9@-])", "g") : null;
+  }
+  function withNames(text) {
+    const map = NAMES[currentLanguage];
+    if (!map) return text;
+    if (!(currentLanguage in nameRe)) buildNameRe(currentLanguage);
+    const re = nameRe[currentLanguage];
+    return re ? text.replace(re, m => map[m] || m) : text;
+  }
+  /* Latin → Cyrillic for names people typed themselves ("Dana Student" → "Дана Студент"). */
+  const TRANSLIT = [["shch","щ"],["zh","ж"],["kh","х"],["sh","ш"],["ch","ч"],["ts","ц"],["yu","ю"],["ya","я"],["yo","ё"],["ye","е"],
+    ["a","а"],["b","б"],["c","к"],["d","д"],["e","е"],["f","ф"],["g","г"],["h","х"],["i","и"],["j","дж"],["k","к"],["l","л"],
+    ["m","м"],["n","н"],["o","о"],["p","п"],["q","к"],["r","р"],["s","с"],["t","т"],["u","у"],["v","в"],["w","у"],["x","кс"],["z","з"]];
+  function translitName(name) {
+    let out = "", s = String(name), i = 0;
+    while (i < s.length) {
+      const rest = s.slice(i), low = rest.toLowerCase();
+      let hit = null;
+      if (low[0] === "y") {                                    // y: й after a vowel or at the end, otherwise ы
+        const prev = s[i - 1] || "", next = low[1] || "";
+        hit = /[aeiouаеиоуыэюя]/i.test(prev) || !/[a-z]/.test(next) ? ["y", "й"] : null;
+      }
+      hit = hit || TRANSLIT.find(([lat]) => low.startsWith(lat));
+      if (hit) {
+        const piece = hit[1], up = rest[0] !== rest[0].toLowerCase();
+        out += up ? piece[0].toUpperCase() + piece.slice(1) : piece;
+        i += hit[0].length;
+      } else if (low[0] === "y") { out += rest[0] === "Y" ? "Ы" : "ы"; i += 1; }
+      else { out += rest[0]; i += 1; }
+    }
+    return out;
+  }
+  /* For inputs: show a place in the chosen language, but send the English name the server knows. */
+  window.i18nName = name => (NAMES[currentLanguage] || {})[name] || name;
+  window.i18nNameKey = label => {
+    const map = NAMES[currentLanguage] || {};
+    return Object.keys(map).find(k => map[k] === label) || label;
+  };
+  window.i18nAddNames = list => {
+    let added = false;
+    for (const raw of list || []) {
+      const name = String(raw || "").trim();
+      if (!name || !/^[A-Za-z][A-Za-z .'-]{1,59}$/.test(name)) continue;    // only Latin names
+      for (const part of [name, ...name.split(/\s+/)]) {
+        if (part.length < 2 || NAMES.ru[part]) continue;
+        NAMES.ru[part] = translitName(part);
+        NAMES.kz[part] = translitName(part);
+        added = true;
+      }
+    }
+    if (added) { delete nameRe.ru; delete nameRe.kz; if (currentLanguage !== "en") translatePage(); }
+  };
+
   const t = value => {
     const text = String(value);
     const exact = translations[currentLanguage]?.[text];
     if (exact) return exact;
     for (const [re, to] of PATTERNS[currentLanguage] || []) {
-      if (re.test(text)) return text.replace(re, to);
+      if (re.test(text)) return withNames(text.replace(re, to));
     }
-    return text;
+    return withNames(text);
   };
 
   function englishSource(value) {

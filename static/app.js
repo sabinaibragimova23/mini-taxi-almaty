@@ -23,7 +23,29 @@ async function api(path, opts = {}) {
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && state.me) { logout(true); }
   if (!res.ok) throw new Error(data.error || "Server error");
+  collectNames(data);
   return data;
+}
+
+/* People's names in API answers are written in Latin letters. Hand them to the translator, which shows them
+   in Cyrillic when the language is RU or KZ (demo names have hand-made spellings in i18n.js). */
+const NAME_KEYS = new Set(["full_name", "passenger_name", "driver_name"]);
+function collectNames(data) {
+  if (!window.i18nAddNames) return;
+  const found = [];
+  const walk = (v, depth) => {
+    if (depth > 3 || v == null) return;
+    if (Array.isArray(v)) { for (const x of v.slice(0, 400)) walk(x, depth + 1); return; }
+    if (typeof v === "object") {
+      for (const [k, x] of Object.entries(v)) {
+        if (NAME_KEYS.has(k) && typeof x === "string") found.push(x);
+        else if (k === "name" && typeof v.role === "string" && typeof x === "string") found.push(x);   // /api/me
+        else if (typeof x === "object") walk(x, depth + 1);
+      }
+    }
+  };
+  walk(data, 0);
+  if (found.length) window.i18nAddNames(found);
 }
 
 function toast(msg, err = false) {
@@ -395,7 +417,7 @@ async function ensurePlaces() {
   if (state.places.length) return;
   state.places = await api("/api/places");
   // Popular places remain available as typing suggestions, but any address can be entered.
-  $("#addressSuggestions").innerHTML = state.places.map(p => `<option value="${esc(p.name)}"></option>`).join("");
+  fillAddressList();
 }
 async function loadHome() {
   await ensurePlaces();
@@ -412,11 +434,27 @@ setInterval(async () => {
 }, 60000);
 
 /* =========================== PASSENGER: BOOK =========================== */
+/* Place names are shown in the chosen language (i18n.js), but the server knows them in English. */
+const placeLabel = name => (window.i18nName ? window.i18nName(name) : name);
+function placeKey(value) {
+  const v = String(value || "").trim();
+  const key = window.i18nNameKey ? window.i18nNameKey(v) : v;
+  return state.places?.some(p => p.name === key) ? key : v;      // a free address stays as the passenger typed it
+}
+function fillAddressList() {
+  $("#addressSuggestions").innerHTML = (state.places || []).map(p => `<option value="${esc(placeLabel(p.name))}"></option>`).join("");
+}
+document.addEventListener("languagechange", () => {
+  fillAddressList();
+  if (state.pickup !== undefined) $("#pickupSelect").value = placeLabel(state.pickup || "");
+  if (state.dropoff !== undefined) $("#dropoffSelect").value = placeLabel(state.dropoff || "");
+});
+
 function placeOptions(placeholder) {
   const byDistrict = {};
   for (const p of state.places) (byDistrict[p.district] ||= []).push(p);
   return `<option value="">${placeholder}</option>` + Object.entries(byDistrict).map(([d, ps]) =>
-    `<optgroup label="${d} District">${ps.map(p => `<option>${esc(p.name)}</option>`).join("")}</optgroup>`).join("");
+    `<optgroup label="${d} District">${ps.map(p => `<option value="${esc(p.name)}">${esc(p.name)}</option>`).join("")}</optgroup>`).join("");
 }
 
 /* =========================== PASSENGER: SAVED PLACES =========================== */
@@ -719,8 +757,8 @@ function tripBanner(r) {
 async function syncRoute() {
   if (state.view === "book" && state.me?.role === "passenger" && state.savedFrom !== state.pickup) renderSavedPlaces().catch(() => {});
   else if (state.saved) $$(".saved-chip").forEach(c => c.classList.toggle("on", c.dataset.savedTo === state.dropoff));
-  $("#pickupSelect").value = state.pickup;
-  $("#dropoffSelect").value = state.dropoff;
+  $("#pickupSelect").value = placeLabel(state.pickup);
+  $("#dropoffSelect").value = placeLabel(state.dropoff);
   $("#mapTip").textContent = !state.pickup
     ? "Enter any Almaty address or choose a popular place"
     : !state.dropoff
@@ -855,10 +893,10 @@ $("#classPick")?.addEventListener("click", e => {
   state.carClass = c.dataset.class;
   syncRoute();
 });
-$("#pickupSelect").addEventListener("change", e => { state.pickup = e.target.value.trim(); syncRoute(); });
-$("#dropoffSelect").addEventListener("change", e => { state.dropoff = e.target.value.trim(); syncRoute(); });
-$("#pickupSelect").addEventListener("input", e => { state.pickup = e.target.value.trim(); });
-$("#dropoffSelect").addEventListener("input", e => { state.dropoff = e.target.value.trim(); });
+$("#pickupSelect").addEventListener("change", e => { state.pickup = placeKey(e.target.value); syncRoute(); });
+$("#dropoffSelect").addEventListener("change", e => { state.dropoff = placeKey(e.target.value); syncRoute(); });
+$("#pickupSelect").addEventListener("input", e => { state.pickup = placeKey(e.target.value); });
+$("#dropoffSelect").addEventListener("input", e => { state.dropoff = placeKey(e.target.value); });
 let lastAddressInput = $("#pickupSelect");
 let addressSearchTimer = null;
 let addressSearchSequence = 0;
@@ -868,8 +906,8 @@ let addressSearchSequence = 0;
   input.addEventListener("input", () => {
     lastAddressInput = input;
     const query = input.value.trim();
-    if (input.id === "pickupSelect") state.pickup = query;
-    else state.dropoff = query;
+    if (input.id === "pickupSelect") state.pickup = placeKey(query);
+    else state.dropoff = placeKey(query);
     const resultsBox = $("#addressSearchResults");
     clearTimeout(addressSearchTimer);
     if (query.length < 3) { resultsBox.innerHTML = ""; return; }
